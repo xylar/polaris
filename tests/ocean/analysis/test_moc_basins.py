@@ -360,6 +360,7 @@ def _run_climatology(climatology_dir, data, config):
         for sim_file in sim_files.monthly_mean_files(1, 1)
     ]
     # the step's launches, run the way their ranks run them, two in turn
+    step.ntasks = 2
     step.runtime_setup()
     assert step.args is not None
     plan = os.path.join(climatology_dir, PLAN_FILENAME)
