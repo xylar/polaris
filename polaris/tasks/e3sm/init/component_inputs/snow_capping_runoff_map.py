@@ -12,6 +12,7 @@ from polaris.tasks.e3sm.init.component_inputs.snow_capping_runoff import (
     lon_lat_to_xyz,
     map_dataset,
     ocean_graph_from_mpas,
+    route_to_outlets,
 )
 from polaris.viz.spherical import plot_global_mpas_field
 
@@ -52,10 +53,17 @@ class SnowCappingRunoffMapStep(Step):
     replaces the one E3SM names in ``ROF2OCN_ICE_RMAPNAME``; river runoff
     keeps its own map.
 
+    Outside Antarctica, the reference runoff is routed to coastal outlets
+    along the surface elevation the topography workflow remapped to the base
+    mesh, as MOSART routes ice runoff to basin outlets.
+
     Attributes
     ----------
     cull_mesh_step : polaris.tasks.e3sm.init.topo.cull.CullMeshStep
         The step that wrote the culled meshes and their SCRIP files
+
+    topo_step : polaris.Step
+        The step that remapped topography to the base mesh
     """
 
     def __init__(
@@ -63,6 +71,7 @@ class SnowCappingRunoffMapStep(Step):
         component,
         subdir,
         cull_mesh_step,
+        topo_step,
         name='snow_capping_runoff_map',
     ):
         """
@@ -79,21 +88,34 @@ class SnowCappingRunoffMapStep(Step):
         cull_mesh_step : polaris.tasks.e3sm.init.topo.cull.CullMeshStep
             The step that wrote the culled meshes and their SCRIP files.
 
+        topo_step : polaris.Step
+            The step that remapped topography to the base mesh, with
+            ``base_elevation`` in ``topography_remapped.nc``.
+
         name : str, optional
             The name of the step.
         """
         super().__init__(component=component, name=name, subdir=subdir)
         self.cull_mesh_step = cull_mesh_step
+        self.topo_step = topo_step
 
         for filename in [
             'culled_ocean_mesh.nc',
             'culled_ocean_mesh.scrip.nc',
+            'culled_land_mesh.nc',
             'culled_land_mesh.scrip.nc',
+            'land_map_culled_to_base.nc',
         ]:
             self.add_input_file(
                 filename=filename,
                 work_dir_target=os.path.join(cull_mesh_step.path, filename),
             )
+        self.add_input_file(
+            filename='topography_remapped.nc',
+            work_dir_target=os.path.join(
+                topo_step.path, 'topography_remapped.nc'
+            ),
+        )
         self.add_input_file(
             filename=GLACIER_FILENAME,
             target=GLACIER_FILENAME,
@@ -112,6 +134,7 @@ class SnowCappingRunoffMapStep(Step):
         max_concentration = section.getfloat('max_concentration')
         smoothing_steps = section.getint('smoothing_steps')
         cut_latitude = section.getfloat('iceberg_removal_latitude')
+        unrouted_latitude = section.getfloat('unrouted_latitude')
 
         with xr.open_dataset('culled_ocean_mesh.nc') as ds:
             ds_mesh = ds[_MESH_VARIABLES].load()
@@ -142,13 +165,20 @@ class SnowCappingRunoffMapStep(Step):
             f'{glaciated.sum() * (sphere_radius * 1e-3) ** 2:.4g} km^2'
         )
 
+        logger.info('Routing the reference runoff to coastal outlets')
+        outlet = _route(unrouted_latitude)
+        logger.info(
+            f'  {np.unique(outlet).size} outlets for {outlet.size} land cells'
+        )
+
         logger.info('Spreading snow-capping runoff')
         result = build_snow_capping_map(
             land_xyz=lon_lat_to_xyz(land_lon, land_lat),
             land_area=land_area,
-            land_glaciated_area=glaciated,
+            land_reference=glaciated,
             ocean=ocean,
-            max_concentration=max_concentration,
+            limit=max_concentration,
+            land_outlet=outlet,
             smoothing_steps=smoothing_steps,
             logger=logger,
         )
@@ -210,6 +240,29 @@ class SnowCappingRunoffMapStep(Step):
                 extent=extent,
                 circular_boundary=True,
             )
+
+
+def _route(unrouted_latitude):
+    """
+    Route each culled land cell to a coastal outlet along the surface
+    elevation remapped to the base mesh.
+    """
+    with xr.open_dataset('culled_land_mesh.nc') as ds:
+        n_cells = ds.sizes['nCells']
+        cells_on_cell = ds.cellsOnCell.values.astype(np.int64) - 1
+        n_edges_on_cell = ds.nEdgesOnCell.values
+        lat = np.rad2deg(ds.latCell.values)
+    cells_on_cell[(cells_on_cell < 0) | (cells_on_cell >= n_cells)] = -1
+    with xr.open_dataset('land_map_culled_to_base.nc') as ds:
+        to_base = ds.mapCulledToBaseCell.values
+    with xr.open_dataset('topography_remapped.nc') as ds:
+        elevation = ds.base_elevation.values[to_base]
+    return route_to_outlets(
+        cells_on_cell=cells_on_cell,
+        n_edges_on_cell=n_edges_on_cell,
+        elevation=elevation,
+        unrouted=lat < unrouted_latitude,
+    )
 
 
 def _sphere_radius(ds_mesh):

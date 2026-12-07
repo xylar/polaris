@@ -1,11 +1,13 @@
 """
 The map that carries snow-capping (ice) runoff from the runoff grid to the
-ocean, spread through the ocean only as far as it must be to keep runoff
-under a concentration limit.
+ocean, spread through the ocean only as far as it must be to keep a
+reference runoff under a limit.
 
-The concentration factor of an ocean cell is its runoff flux density divided
-by a uniform runoff rate over glaciated land: the glaciated area that drains
-into the cell per unit of the cell's own area.
+The reference is runoff over glaciated land, either at a uniform rate, when
+the limit is a concentration factor -- the glaciated area that drains into
+an ocean cell per unit of the cell's own area -- or weighted by snowfall,
+when the limit is a flux density.  Outside Antarctica, the reference is first
+routed over the land mesh to coastal outlets.
 
 Every runoff cell enters the ocean at its nearest coastal ocean cell.  Each
 ocean cell can take runoff up to the limit, and the runoff that arrives at
@@ -107,7 +109,7 @@ class SnowCappingMap:
         The ocean cell where each runoff cell enters the ocean
 
     catchment : numpy.ndarray
-        The glaciated area, in steradians, that enters at each ocean cell
+        The reference runoff that enters at each ocean cell
 
     footprints : dict of {int: Footprint}
         The footprint of each entry cell with a nonzero catchment
@@ -117,7 +119,8 @@ class SnowCappingMap:
         shape ``(n_ocean, n_runoff)``
 
     concentration : numpy.ndarray
-        The concentration factor of each ocean cell for the reference runoff
+        The reference runoff each ocean cell receives per steradian of its
+        area, in the units of the limit
     """
 
     entry: np.ndarray
@@ -325,15 +328,21 @@ def find_entry_cells(land_xyz, ocean):
 def build_snow_capping_map(
     land_xyz,
     land_area,
-    land_glaciated_area,
+    land_reference,
     ocean,
-    max_concentration,
+    limit,
+    land_outlet=None,
     smoothing_steps=0,
     logger=None,
 ):
     """
-    Spread snow-capping runoff through the ocean under a concentration limit
-    and build the map.
+    Spread snow-capping runoff through the ocean under a limit on its flux
+    density and build the map.
+
+    The reference runoff is given as an amount per runoff cell, and the
+    limit as that amount per unit of ocean area.  With the glaciated area
+    of each cell as the reference, the limit is a concentration factor;
+    with glaciated area times a snowfall rate, it is a flux density.
 
     Parameters
     ----------
@@ -343,15 +352,20 @@ def build_snow_capping_map(
     land_area : numpy.ndarray
         Runoff-cell areas in steradians
 
-    land_glaciated_area : numpy.ndarray
-        The glaciated area of each runoff cell in steradians, which sets the
-        reference runoff
+    land_reference : numpy.ndarray
+        The reference runoff of each runoff cell, as an area in steradians
+        times any rate
 
     ocean : OceanGraph
         The ocean graph
 
-    max_concentration : float
-        The largest concentration factor any ocean cell may receive
+    limit : float
+        The largest reference runoff any ocean cell may receive per
+        steradian of its area
+
+    land_outlet : numpy.ndarray, optional
+        The runoff cell each runoff cell's reference runoff is routed to
+        before it enters the ocean; by default each cell is its own outlet
 
     smoothing_steps : int, optional
         The number of diffusion steps that soften the edges of footprints
@@ -368,15 +382,20 @@ def build_snow_capping_map(
     if logger is None:
         logger = logging.getLogger(__name__)
 
+    if land_outlet is not None:
+        land_reference = np.bincount(
+            land_outlet, weights=land_reference, minlength=land_area.size
+        )
+
     entry = find_entry_cells(land_xyz, ocean)
     catchment = np.bincount(
-        entry, weights=land_glaciated_area, minlength=ocean.n_cells
+        entry, weights=land_reference, minlength=ocean.n_cells
     )
 
     footprints = fill_footprints(
         catchment=catchment,
         ocean=ocean,
-        max_concentration=max_concentration,
+        limit=limit,
         logger=logger,
     )
 
@@ -395,7 +414,7 @@ def build_snow_capping_map(
         ocean_area=ocean.area,
         smoothing=smoothing,
     )
-    concentration = matrix @ (land_glaciated_area / land_area)
+    concentration = matrix @ (land_reference / land_area)
     return SnowCappingMap(
         entry=entry,
         catchment=catchment,
@@ -405,14 +424,87 @@ def build_snow_capping_map(
     )
 
 
-def fill_footprints(catchment, ocean, max_concentration, logger=None):
+def route_to_outlets(cells_on_cell, n_edges_on_cell, elevation, unrouted):
+    """
+    The coastal outlet each land cell drains to, by priority-flood over the
+    land mesh.
+
+    Flooding starts from the coastal land cells, those with a missing
+    neighbour, and works inland in order of elevation.  Each cell reached
+    for the first time drains to the cell it was reached from and takes the
+    larger of its own elevation and that cell's, which fills pits and gives
+    every cell a path to the coast in one pass.
+
+    Parameters
+    ----------
+    cells_on_cell : numpy.ndarray
+        Zero-based neighbours of each land cell, shape
+        ``(n_cells, max_edges)``, with -1 where a neighbour is not land
+
+    n_edges_on_cell : numpy.ndarray
+        The number of neighbour slots each cell uses
+
+    elevation : numpy.ndarray
+        The surface elevation of each land cell
+
+    unrouted : numpy.ndarray
+        Cells that are their own outlets and neither drain nor receive
+        drainage
+
+    Returns
+    -------
+    numpy.ndarray
+        The land cell each land cell drains to
+    """
+    n_cells, max_edges = cells_on_cell.shape
+    valid_slot = np.arange(max_edges)[np.newaxis, :] < n_edges_on_cell[:, None]
+    neighbours = np.where(valid_slot, cells_on_cell, -1)
+    coastal = np.any(valid_slot & (cells_on_cell < 0), axis=1) & ~unrouted
+
+    downstream = np.full(n_cells, -1, dtype=np.int64)
+    visited = unrouted.copy()
+    filled = np.asarray(elevation, dtype=float).copy()
+    neighbour_lists = neighbours.tolist()
+    filled_list = filled.tolist()
+    visited_list = visited.tolist()
+    downstream_list = downstream.tolist()
+
+    seeds = np.nonzero(coastal)[0].tolist()
+    heap = [(filled_list[cell], cell) for cell in seeds]
+    for cell in seeds:
+        visited_list[cell] = True
+    heapq.heapify(heap)
+    order = []
+    while heap:
+        level, cell = heapq.heappop(heap)
+        order.append(cell)
+        for neighbour in neighbour_lists[cell]:
+            if neighbour < 0 or visited_list[neighbour]:
+                continue
+            visited_list[neighbour] = True
+            downstream_list[neighbour] = cell
+            filled_list[neighbour] = max(filled_list[neighbour], level)
+            heapq.heappush(heap, (filled_list[neighbour], neighbour))
+
+    outlet = np.arange(n_cells)
+    downstream = np.array(downstream_list, dtype=np.int64)
+    # cells are popped after the cell they drain to, so one pass in pop
+    # order resolves every path
+    for cell in order:
+        below = downstream[cell]
+        if below >= 0:
+            outlet[cell] = outlet[below]
+    return outlet
+
+
+def fill_footprints(catchment, ocean, limit, logger=None):
     """
     Give each entry cell a footprint by filling the nearest ocean capacity.
 
-    Each ocean cell can take runoff up to ``max_concentration`` times its
-    own area.  Every entry cell with a catchment expands through the ocean
-    in order of ocean distance, as in Dijkstra's algorithm, and all of them
-    expand together: whichever source is closest to a cell with capacity
+    Each ocean cell can take runoff up to ``limit`` times its own area.
+    Every entry cell with a catchment expands through the ocean in order of
+    ocean distance, as in Dijkstra's algorithm, and all of them expand
+    together: whichever source is closest to a cell with capacity
     left claims it, until the source's catchment is placed.  A source that
     fits in its own cell stays there.  No cell goes over the limit, so no
     resizing is needed.
@@ -420,13 +512,14 @@ def fill_footprints(catchment, ocean, max_concentration, logger=None):
     Parameters
     ----------
     catchment : numpy.ndarray
-        The glaciated area, in steradians, entering at each ocean cell
+        The reference runoff entering at each ocean cell
 
     ocean : OceanGraph
         The ocean graph
 
-    max_concentration : float
-        The largest concentration factor any ocean cell may receive
+    limit : float
+        The largest reference runoff any ocean cell may receive per
+        steradian of its area
 
     logger : logging.Logger, optional
         A logger for progress
@@ -442,7 +535,7 @@ def fill_footprints(catchment, ocean, max_concentration, logger=None):
     indptr = ocean.graph.indptr.tolist()
     indices = ocean.graph.indices.tolist()
     weights = ocean.graph.data.tolist()
-    capacity = (max_concentration * ocean.area).tolist()
+    capacity = (limit * ocean.area).tolist()
 
     sources = np.nonzero(catchment > 0.0)[0].tolist()
     remaining = {source: float(catchment[source]) for source in sources}

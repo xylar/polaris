@@ -10,6 +10,7 @@ from polaris.tasks.e3sm.init.component_inputs.snow_capping_runoff import (
     glaciated_area,
     lon_lat_to_xyz,
     map_dataset,
+    route_to_outlets,
 )
 
 #: The cell spacing of the synthetic worlds, in radians (about 64 km)
@@ -84,9 +85,9 @@ def _build(ocean, land, glaciated, max_concentration=20.0, **kwargs):
     return build_snow_capping_map(
         land_xyz=land['xyz'],
         land_area=land['area'],
-        land_glaciated_area=glaciated,
+        land_reference=glaciated,
         ocean=ocean,
-        max_concentration=max_concentration,
+        limit=max_concentration,
         **kwargs,
     )
 
@@ -276,3 +277,72 @@ def test_smoothing_keeps_limit_barrier_and_conservation():
     )
     east = ocean_index[3:13, 21:].ravel()
     assert smoothed.concentration[east].sum() == 0.0
+
+
+def _land_grid(n_rows, n_cols):
+    """
+    Four-neighbour adjacency of a land grid whose outer ring borders ocean.
+    """
+    index = np.arange(n_rows * n_cols).reshape(n_rows, n_cols)
+    cells_on_cell = np.full((index.size, 4), -1, dtype=np.int64)
+    for j in range(n_rows):
+        for i in range(n_cols):
+            steps = ((0, 1), (1, 0), (0, -1), (-1, 0))
+            for slot, (dj, di) in enumerate(steps):
+                jj, ii = j + dj, i + di
+                if 0 <= jj < n_rows and 0 <= ii < n_cols:
+                    cells_on_cell[index[j, i], slot] = index[jj, ii]
+    return index, cells_on_cell, np.full(index.size, 4)
+
+
+def test_routing_follows_elevation_and_fills_pits():
+    index, cells_on_cell, n_edges = _land_grid(5, 9)
+    # a valley sloping to the west coast, with a pit in the middle and a
+    # ridge along the north and south edges
+    elevation = np.add.outer(np.zeros(5), np.arange(9) * 10.0) + 1.0
+    elevation[0, :] += 1000.0
+    elevation[-1, :] += 1000.0
+    elevation[:, -1] += 1000.0
+    elevation[2, 4] = -50.0
+    unrouted = np.zeros(index.size, dtype=bool)
+
+    outlet = route_to_outlets(
+        cells_on_cell, n_edges, elevation.ravel(), unrouted
+    )
+
+    valley = index[1:4, 1:8].ravel()
+    # every valley cell, the pit included, drains out the low west end
+    assert np.all(np.isin(outlet[valley], index[1:4, 0]))
+    # coastal cells are their own outlets
+    coast = np.concatenate([index[0], index[-1], index[:, 0], index[:, -1]])
+    assert np.all(outlet[coast] == coast)
+
+
+def test_unrouted_cells_are_their_own_outlets():
+    index, cells_on_cell, n_edges = _land_grid(5, 5)
+    elevation = np.full(index.size, 100.0)
+    elevation[index[2, 0]] = 0.0
+    unrouted = np.zeros(index.size, dtype=bool)
+    unrouted[index[2, 2]] = True
+
+    outlet = route_to_outlets(cells_on_cell, n_edges, elevation, unrouted)
+
+    assert outlet[index[2, 2]] == index[2, 2]
+    assert np.all(outlet[outlet != np.arange(index.size)] != index[2, 2])
+
+
+def test_routed_catchment_spreads_from_outlet():
+    ocean, land, _ = _world(_open_sea(n_land_rows=3))
+    glaciated = np.zeros(land['area'].size)
+    upstream = land['index'][0, 5:15]
+    glaciated[upstream] = 10.0 * land['area'][upstream]
+    outlet = np.arange(land['area'].size)
+    outlet[upstream] = land['index'][2, 20]
+
+    result = _build(ocean, land, glaciated, land_outlet=outlet)
+
+    assert result.concentration.max() <= 20.0 * (1.0 + OVER_LIMIT_TOLERANCE)
+    # all the routed runoff enters next to the outlet, so its footprint
+    # spreads even though no single cell's own runoff would
+    footprint = result.footprints[result.entry[land['index'][2, 20]]]
+    assert footprint.cells.size > 1
