@@ -497,6 +497,80 @@ def route_to_outlets(cells_on_cell, n_edges_on_cell, elevation, unrouted):
     return outlet
 
 
+def outlets_from_network(
+    land_xyz, network_xyz, network_id, downstream_id, tolerance=1e-6
+):
+    """
+    The outlet each land cell drains to along a river network, such as
+    MOSART's ``ID`` and ``dnID``.
+
+    Parameters
+    ----------
+    land_xyz : numpy.ndarray
+        Unit-sphere Cartesian centers of the land cells, shape
+        ``(n_cells, 3)``
+
+    network_xyz : numpy.ndarray
+        Unit-sphere Cartesian centers of the network's cells, which must be
+        the land cells in any order
+
+    network_id : numpy.ndarray
+        The ID of each network cell
+
+    downstream_id : numpy.ndarray
+        The ID of the cell each network cell drains to; any value that is
+        not an ID (MOSART uses -9999) marks an outlet
+
+    tolerance : float, optional
+        The largest distance on the unit sphere between a network cell's
+        center and its land cell's center
+
+    Returns
+    -------
+    numpy.ndarray
+        The land cell each land cell drains to
+    """
+    n_cells = land_xyz.shape[0]
+    if network_xyz.shape[0] != n_cells:
+        raise ValueError(
+            f'The river network has {network_xyz.shape[0]} cells but the '
+            f'land mesh has {n_cells}.'
+        )
+    distance, land_cell = cKDTree(land_xyz).query(network_xyz)
+    if distance.max() > tolerance:
+        raise ValueError(
+            f'A river-network cell is {distance.max():.3g} from the nearest '
+            f'land cell center, more than the tolerance {tolerance:.3g}.'
+        )
+    if np.unique(land_cell).size != n_cells:
+        raise ValueError(
+            'River-network cells do not match land cells one to one.'
+        )
+
+    network_id = np.asarray(network_id).astype(np.int64)
+    downstream_id = np.asarray(downstream_id).astype(np.int64)
+    sorter = np.argsort(network_id)
+    position = np.searchsorted(network_id, downstream_id, sorter=sorter)
+    position = np.minimum(position, n_cells - 1)
+    is_cell = network_id[sorter[position]] == downstream_id
+    downstream_network = np.where(is_cell, sorter[position], -1)
+
+    downstream = np.arange(n_cells)
+    has_downstream = downstream_network >= 0
+    downstream[land_cell[has_downstream]] = land_cell[
+        downstream_network[has_downstream]
+    ]
+
+    # pointer jumping: each pass doubles the path length followed
+    outlet = downstream
+    for _ in range(64):
+        next_outlet = outlet[outlet]
+        if np.array_equal(next_outlet, outlet):
+            return outlet
+        outlet = next_outlet
+    raise ValueError('The river network has a cycle.')
+
+
 def fill_footprints(catchment, ocean, limit, logger=None):
     """
     Give each entry cell a footprint by filling the nearest ocean capacity.

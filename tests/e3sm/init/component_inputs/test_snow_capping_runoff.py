@@ -10,6 +10,7 @@ from polaris.tasks.e3sm.init.component_inputs.snow_capping_runoff import (
     glaciated_area,
     lon_lat_to_xyz,
     map_dataset,
+    outlets_from_network,
     route_to_outlets,
 )
 
@@ -346,3 +347,45 @@ def test_routed_catchment_spreads_from_outlet():
     # spreads even though no single cell's own runoff would
     footprint = result.footprints[result.entry[land['index'][2, 20]]]
     assert footprint.cells.size > 1
+
+
+def _network_cells(n_cells):
+    """
+    Unit-sphere centers for a row of land cells.
+    """
+    lon = np.arange(n_cells) * SPACING
+    return lon_lat_to_xyz(lon, np.zeros(n_cells))
+
+
+def test_network_routing_follows_downstream_ids_in_any_order():
+    # cells 0 -> 1 -> 2 (outlet) and 3 -> 4 (outlet); the network lists
+    # the cells in reverse order, with IDs that are not their positions
+    land_xyz = _network_cells(5)
+    order = np.arange(5)[::-1]
+    ids = 10 * (order + 1)
+    downstream_of = {0: 1, 1: 2, 3: 4}
+    dn_ids = np.array(
+        [
+            10 * (downstream_of[c] + 1) if c in downstream_of else -9999
+            for c in order
+        ]
+    )
+    outlet = outlets_from_network(land_xyz, land_xyz[order], ids, dn_ids)
+    np.testing.assert_array_equal(outlet, [2, 2, 2, 4, 4])
+
+
+def test_network_routing_rejects_cells_that_do_not_match():
+    land_xyz = _network_cells(3)
+    shifted = _network_cells(4)[1:]
+    with pytest.raises(ValueError, match='tolerance'):
+        outlets_from_network(
+            land_xyz, shifted, np.arange(3), np.full(3, -9999)
+        )
+
+
+def test_network_routing_rejects_a_cycle():
+    land_xyz = _network_cells(3)
+    with pytest.raises(ValueError, match='cycle'):
+        outlets_from_network(
+            land_xyz, land_xyz, np.array([1, 2, 3]), np.array([2, 3, 1])
+        )

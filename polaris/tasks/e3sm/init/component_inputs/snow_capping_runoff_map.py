@@ -12,6 +12,7 @@ from polaris.tasks.e3sm.init.component_inputs.snow_capping_runoff import (
     lon_lat_to_xyz,
     map_dataset,
     ocean_graph_from_mpas,
+    outlets_from_network,
     route_to_outlets,
 )
 from polaris.viz.spherical import plot_global_mpas_field
@@ -24,6 +25,9 @@ MAP_FILENAME = 'snow_capping_runoff_map.nc'
 
 #: The concentration diagnostic this step writes
 CONCENTRATION_FILENAME = 'snow_capping_runoff_concentration.nc'
+
+#: The MOSART parameter file, when ``mosart_parameter_file`` names one
+MOSART_FILENAME = 'mosart_parameters.nc'
 
 #: How many of the largest concentrations are logged
 N_HOT_SPOTS = 20
@@ -53,9 +57,11 @@ class SnowCappingRunoffMapStep(Step):
     replaces the one E3SM names in ``ROF2OCN_ICE_RMAPNAME``; river runoff
     keeps its own map.
 
-    Outside Antarctica, the reference runoff is routed to coastal outlets
-    along the surface elevation the topography workflow remapped to the base
-    mesh, as MOSART routes ice runoff to basin outlets.
+    The reference runoff is routed to outlets as MOSART routes ice runoff:
+    along MOSART's ``dnID`` when ``mosart_parameter_file`` names the mesh's
+    MOSART parameter file.  Otherwise, each land cell south of
+    ``unrouted_latitude`` is its own outlet and the rest drain down the
+    surface elevation the topography workflow remapped to the base mesh.
 
     Attributes
     ----------
@@ -124,6 +130,20 @@ class SnowCappingRunoffMapStep(Step):
         self.add_output_file(filename=MAP_FILENAME)
         self.add_output_file(filename=CONCENTRATION_FILENAME)
 
+    def setup(self):
+        """
+        Link the MOSART parameter file, if the config names one.
+        """
+        super().setup()
+        mosart_file = self.config.get(
+            'snow_capping_runoff_map', 'mosart_parameter_file'
+        ).strip()
+        if mosart_file:
+            self.add_input_file(
+                filename=MOSART_FILENAME,
+                target=os.path.abspath(mosart_file),
+            )
+
     def run(self):
         """
         Build the map and report the concentration it gives.
@@ -165,15 +185,25 @@ class SnowCappingRunoffMapStep(Step):
             f'{glaciated.sum() * (sphere_radius * 1e-3) ** 2:.4g} km^2'
         )
 
-        logger.info('Routing the reference runoff to coastal outlets')
-        outlet = _route(unrouted_latitude)
+        land_xyz = lon_lat_to_xyz(land_lon, land_lat)
+        if os.path.exists(MOSART_FILENAME):
+            logger.info('Routing the reference runoff along MOSART dnID')
+            outlet = _route_along_mosart(land_xyz)
+            routing = 'MOSART dnID'
+        else:
+            logger.info('Routing the reference runoff to coastal outlets')
+            outlet = _route(unrouted_latitude)
+            routing = (
+                f'priority-flood on surface elevation, unrouted south of '
+                f'{unrouted_latitude}'
+            )
         logger.info(
             f'  {np.unique(outlet).size} outlets for {outlet.size} land cells'
         )
 
         logger.info('Spreading snow-capping runoff')
         result = build_snow_capping_map(
-            land_xyz=lon_lat_to_xyz(land_lon, land_lat),
+            land_xyz=land_xyz,
             land_area=land_area,
             land_reference=glaciated,
             ocean=ocean,
@@ -202,6 +232,7 @@ class SnowCappingRunoffMapStep(Step):
                 'smoothing_steps': smoothing_steps,
                 'iceberg_removal_latitude': cut_latitude,
                 'reference_runoff': 'uniform over glaciated land',
+                'routing': routing,
                 'glacier_dataset': GLACIER_FILENAME,
                 'conservation_error': error,
             },
@@ -240,6 +271,23 @@ class SnowCappingRunoffMapStep(Step):
                 extent=extent,
                 circular_boundary=True,
             )
+
+
+def _route_along_mosart(land_xyz):
+    """
+    Route each culled land cell to its outlet along MOSART's ``dnID``.
+    """
+    with xr.open_dataset(MOSART_FILENAME) as ds:
+        lon = np.deg2rad(ds.lon.values)
+        lat = np.deg2rad(ds.lat.values)
+        network_id = ds.ID.values
+        downstream_id = ds.dnID.values
+    return outlets_from_network(
+        land_xyz=land_xyz,
+        network_xyz=lon_lat_to_xyz(lon, lat),
+        network_id=network_id,
+        downstream_id=downstream_id,
+    )
 
 
 def _route(unrouted_latitude):
