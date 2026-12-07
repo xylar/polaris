@@ -333,6 +333,7 @@ def build_snow_capping_map(
     limit,
     land_outlet=None,
     smoothing_steps=0,
+    min_radius=0.0,
     logger=None,
 ):
     """
@@ -369,7 +370,10 @@ def build_snow_capping_map(
 
     smoothing_steps : int, optional
         The number of diffusion steps that soften the edges of footprints
-        that spread
+
+    min_radius : float, optional
+        The ocean distance on the unit sphere within which every catchment
+        spreads evenly by area
 
     logger : logging.Logger, optional
         A logger for progress
@@ -396,6 +400,7 @@ def build_snow_capping_map(
         catchment=catchment,
         ocean=ocean,
         limit=limit,
+        min_radius=min_radius,
         logger=logger,
     )
 
@@ -571,7 +576,7 @@ def outlets_from_network(
     raise ValueError('The river network has a cycle.')
 
 
-def fill_footprints(catchment, ocean, limit, logger=None):
+def fill_footprints(catchment, ocean, limit, min_radius=0.0, logger=None):
     """
     Give each entry cell a footprint by filling the nearest ocean capacity.
 
@@ -579,9 +584,15 @@ def fill_footprints(catchment, ocean, limit, logger=None):
     Every entry cell with a catchment expands through the ocean in order of
     ocean distance, as in Dijkstra's algorithm, and all of them expand
     together: whichever source is closest to a cell with capacity
-    left claims it, until the source's catchment is placed.  A source that
-    fits in its own cell stays there.  No cell goes over the limit, so no
-    resizing is needed.
+    left claims it, until the source's catchment is placed.  No cell goes
+    over the limit, so no resizing is needed.
+
+    Within ``min_radius`` of its entry cell, a source spreads evenly by
+    area: it claims its catchment times the cell's share of the ocean area
+    within ``min_radius``, or the cell's remaining capacity if that is less.
+    A catchment that fits there under the limit goes no farther.  Beyond
+    ``min_radius``, a source claims whole remaining capacity.  With
+    ``min_radius`` zero, a source that fits in its own cell stays there.
 
     Parameters
     ----------
@@ -594,6 +605,10 @@ def fill_footprints(catchment, ocean, limit, logger=None):
     limit : float
         The largest reference runoff any ocean cell may receive per
         steradian of its area
+
+    min_radius : float, optional
+        The ocean distance on the unit sphere within which every source
+        spreads evenly by area
 
     logger : logging.Logger, optional
         A logger for progress
@@ -609,10 +624,19 @@ def fill_footprints(catchment, ocean, limit, logger=None):
     indptr = ocean.graph.indptr.tolist()
     indices = ocean.graph.indices.tolist()
     weights = ocean.graph.data.tolist()
+    area = ocean.area.tolist()
     capacity = (limit * ocean.area).tolist()
 
     sources = np.nonzero(catchment > 0.0)[0].tolist()
     remaining = {source: float(catchment[source]) for source in sources}
+    # the claim per steradian within min_radius of each source
+    even_rate = {}
+    if min_radius > 0.0:
+        min_area = _area_within(sources, ocean, min_radius)
+        even_rate = {
+            source: catchment[source] / min_area[source] for source in sources
+        }
+    tolerance = {source: 1e-12 * catchment[source] for source in sources}
     claims: dict = {source: ([], []) for source in sources}
     n_cells = ocean.n_cells
     settled = set()
@@ -621,7 +645,7 @@ def fill_footprints(catchment, ocean, limit, logger=None):
     pops = 0
     while heap:
         distance, source, cell = heapq.heappop(heap)
-        if remaining[source] <= 0.0:
+        if remaining[source] <= tolerance[source]:
             continue
         key = source * n_cells + cell
         if key in settled:
@@ -630,11 +654,13 @@ def fill_footprints(catchment, ocean, limit, logger=None):
         pops += 1
         if capacity[cell] > 0.0:
             take = min(capacity[cell], remaining[source])
+            if distance <= min_radius and source in even_rate:
+                take = min(take, even_rate[source] * area[cell])
             capacity[cell] -= take
             remaining[source] -= take
             claims[source][0].append(cell)
             claims[source][1].append(take)
-            if remaining[source] <= 0.0:
+            if remaining[source] <= tolerance[source]:
                 continue
         for k in range(indptr[cell], indptr[cell + 1]):
             neighbor = indices[k]
@@ -646,7 +672,7 @@ def fill_footprints(catchment, ocean, limit, logger=None):
     for source in sources:
         cells, amounts = claims[source]
         amounts = np.array(amounts)
-        reached = remaining[source] <= 1e-12 * catchment[source]
+        reached = remaining[source] <= tolerance[source]
         if not reached:
             unreached += 1
         footprints[source] = Footprint(
@@ -727,8 +753,8 @@ def smoothing_matrix(ocean, region, steps, beta=0.5):
 
 def smoothing_region(footprints, ocean, steps):
     """
-    The cells that take part in smoothing: those holding runoff from a
-    source that spreads, dilated by ``steps`` cells.
+    The cells that take part in smoothing: those holding runoff from any
+    source, dilated by ``steps`` cells.
 
     Parameters
     ----------
@@ -748,8 +774,7 @@ def smoothing_region(footprints, ocean, steps):
     """
     region = np.zeros(ocean.n_cells, dtype=bool)
     for footprint in footprints.values():
-        if footprint.cells.size > 1:
-            region[footprint.cells] = True
+        region[footprint.cells] = True
     adjacency = ocean.graph.astype(bool)
     for _ in range(steps):
         region = region | (adjacency @ region)
@@ -900,6 +925,34 @@ def lon_lat_to_xyz(lon, lat):
         [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)],
         axis=-1,
     )
+
+
+def _area_within(sources, ocean, radius):
+    """
+    The ocean area within ``radius`` of each source, by ocean distance.
+    """
+    indptr = ocean.graph.indptr.tolist()
+    indices = ocean.graph.indices.tolist()
+    weights = ocean.graph.data.tolist()
+    area = ocean.area.tolist()
+    within = {}
+    for source in sources:
+        total = 0.0
+        settled = set()
+        heap = [(0.0, source)]
+        while heap:
+            distance, cell = heapq.heappop(heap)
+            if cell in settled:
+                continue
+            settled.add(cell)
+            total += area[cell]
+            for k in range(indptr[cell], indptr[cell + 1]):
+                neighbor = indices[k]
+                next_distance = distance + weights[k]
+                if neighbor not in settled and next_distance <= radius:
+                    heapq.heappush(heap, (next_distance, neighbor))
+        within[source] = total
+    return within
 
 
 def _add_grid(ds, ds_scrip, suffix, direction):

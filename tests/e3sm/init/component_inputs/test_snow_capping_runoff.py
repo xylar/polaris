@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import xarray as xr
+from scipy.sparse.csgraph import dijkstra
 
 from polaris.tasks.e3sm.init.component_inputs.snow_capping_runoff import (
     OVER_LIMIT_TOLERANCE,
@@ -108,6 +109,46 @@ def test_one_cell_catchment_stays_in_entry_cell():
     column = result.matrix[:, source].toarray().ravel()
     assert np.count_nonzero(column) == 1
     assert column[ocean_index[3, 20]] > 0.0
+
+
+def test_small_catchment_spreads_over_its_minimum_footprint_only():
+    ocean, land, ocean_index = _world(_open_sea(n_land_rows=3))
+    glaciated = np.zeros(land['area'].size)
+    source = land['index'][2, 20]
+    glaciated[source] = land['area'][source]
+    min_radius = 2.5 * SPACING
+    entry = ocean_index[3, 20]
+
+    result = _build(ocean, land, glaciated, min_radius=min_radius)
+
+    column = result.matrix[:, source].toarray().ravel()
+    distance = dijkstra(ocean.graph, indices=entry)
+    within = distance <= min_radius
+    assert within.sum() > 1
+    np.testing.assert_array_equal(column > 0.0, within)
+    # even by area: the same flux density in every cell of the footprint
+    np.testing.assert_allclose(column[within], column[entry])
+    assert conservation_error(result.matrix, land['area'], ocean.area) < 1e-12
+
+
+def test_large_catchment_spreads_past_its_minimum_footprint():
+    ocean, land, ocean_index = _world(_open_sea(n_land_rows=3))
+    glaciated = np.zeros(land['area'].size)
+    source = land['index'][2, 20]
+    glaciated[source] = 200.0 * land['area'][source]
+    min_radius = 2.5 * SPACING
+    max_concentration = 20.0
+
+    result = _build(
+        ocean, land, glaciated, max_concentration, min_radius=min_radius
+    )
+
+    column = result.matrix[:, source].toarray().ravel()
+    distance = dijkstra(ocean.graph, indices=ocean_index[3, 20])
+    assert np.any((column > 0.0) & (distance > min_radius))
+    assert result.concentration.max() <= max_concentration * (
+        1.0 + OVER_LIMIT_TOLERANCE
+    )
 
 
 def test_large_catchment_stays_under_limit_and_conserves():

@@ -153,6 +153,7 @@ class SnowCappingRunoffMapStep(Step):
         section = self.config['snow_capping_runoff_map']
         max_concentration = section.getfloat('max_concentration')
         smoothing_steps = section.getint('smoothing_steps')
+        min_radius_km = section.getfloat('min_footprint_radius_km')
         cut_latitude = section.getfloat('iceberg_removal_latitude')
         unrouted_latitude = section.getfloat('unrouted_latitude')
 
@@ -210,6 +211,7 @@ class SnowCappingRunoffMapStep(Step):
             limit=max_concentration,
             land_outlet=outlet,
             smoothing_steps=smoothing_steps,
+            min_radius=min_radius_km * 1e3 / sphere_radius,
             logger=logger,
         )
         error = conservation_error(result.matrix, land_area, ocean.area)
@@ -230,6 +232,7 @@ class SnowCappingRunoffMapStep(Step):
                 'title': 'Snow-capping runoff map',
                 'max_concentration': max_concentration,
                 'smoothing_steps': smoothing_steps,
+                'min_footprint_radius_km': min_radius_km,
                 'iceberg_removal_latitude': cut_latitude,
                 'reference_runoff': 'uniform over glaciated land',
                 'routing': routing,
