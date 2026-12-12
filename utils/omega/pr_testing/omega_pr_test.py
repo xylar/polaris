@@ -156,8 +156,10 @@ def _report(args):
 
 
 def _post(args):
-    url = post_file(UPSTREAM, args.pr, args.comment, MARKER_PREFIX)
-    print(f'Posted {url}')
+    url, updated = post_file(
+        UPSTREAM, args.pr, args.comment, MARKER_PREFIX, update=args.update
+    )
+    print(f'{"Updated" if updated else "Posted"} {url}')
 
 
 def _status(args):
@@ -378,7 +380,8 @@ def _parse_args():
         nargs='+',
         metavar='TEST',
         help='The coupled CIME tests to run, without the machine and '
-        f'compiler, instead of {" and ".join(COUPLED_TESTS)}',
+        'compiler (TEST.GRID.COMPSET, or TEST.GRID.COMPSET.TESTMODS for a '
+        f'test with testmods), instead of {" and ".join(COUPLED_TESTS)}',
     )
     setup.add_argument(
         '--submit',
@@ -411,11 +414,19 @@ def _parse_args():
     post = subparsers.add_parser(
         'post',
         help='Post a Testing comment that report or lint wrote, once someone '
-        "has read it.  Agents run this only with the requester's "
-        'permission.',
+        'has read it.  If you already have a comment on the PR for the same '
+        'machine, it posts nothing and saves that comment for you to combine '
+        'with this one; then pass --update.  Agents run this only with the '
+        "requester's permission.",
     )
     post.add_argument('--pr', type=int, required=True, help='The Omega PR')
     post.add_argument('comment', help="The comment's file")
+    post.add_argument(
+        '--update',
+        action='store_true',
+        help='Replace the body of your earlier comment for the same machine '
+        'with this one, once you have combined the two',
+    )
     post.set_defaults(func=_post)
 
     status = subparsers.add_parser(
@@ -445,8 +456,9 @@ def _parse_args():
     cleanup = subparsers.add_parser(
         'cleanup',
         help='List, or remove with --delete, the old runs, baselines and '
-        'Omega worktrees in work_base, keeping anything an open pull '
-        'request cites.  Only when the requester asks.',
+        'Omega worktrees in work_base, and the throw-away Polaris worktrees '
+        'of merged, closed and quiet PRs, keeping anything an open pull '
+        'request cites.  The last step of testing on each machine.',
     )
     cleanup.add_argument(
         '--cited',
@@ -457,8 +469,10 @@ def _parse_args():
         '--keep-days',
         type=float,
         default=DEFAULT_KEEP_DAYS,
-        help='Keep anything modified in this many days, since it may be in '
-        f'use ({DEFAULT_KEEP_DAYS:g} by default)',
+        help='Keep the runs of open PRs, and anything else in work_base, '
+        'modified in this many days, since they may be in use, and the '
+        'Polaris worktrees of open PRs updated in this many days '
+        f'({DEFAULT_KEEP_DAYS:g} by default)',
     )
     cleanup.add_argument(
         '--branches',

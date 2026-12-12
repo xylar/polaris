@@ -92,6 +92,10 @@ mpas-ocean:
         # 6 layers; Compass computes them everywhere, and matching it keeps the
         # two frameworks comparable.  Only has an effect where use_Redi is on.
         config_Redi_min_layers_diag_terms: 0
+        # E3SM's value.  With the Registry default of 0.3, Redi alone pushes
+        # some temperatures more than 10 degrees C outside their initial range
+        # within weeks.
+        config_Redi_maximum_slope: 0.01
     # Global statistics are the cheapest way to see a run going wrong before
     # it NaNs, which matters most for the long spin-ups this task feeds into.
     # Omega's equivalent is the GlobalStats analysis group below.
@@ -190,10 +194,8 @@ Omega:
     # the variable names in mpaso_to_omega.yaml assume.  Omega names a
     # reduction chain "<stem>_TimeMean<period>" and a snapshot chain plain
     # "<stem>" (AnalysisGroup::buildTemporalChains), and the mapping is to the
-    # plain names.  Reductions would also make Omega abort unless the
-    # RestartWrite interval were a whole multiple of the period; snapshots
-    # carry no such constraint.  ReductionPeriod is emptied so that only the
-    # snapshots are written.
+    # plain names.  ReductionPeriod is emptied so that only the snapshots are
+    # written.
     #
     # Filename is a prefix, not a file name: Omega writes
     # <Filename>_<period>Instants (no .nc), so with a one-day period this

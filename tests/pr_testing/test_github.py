@@ -22,6 +22,7 @@ def test_get_pull_request_without_gh(no_gh, monkeypatch):
         'html_url': 'https://github.com/E3SM-Project/Omega/pull/5',
         'head': {'sha': 'a' * 40},
         'base': {'ref': 'develop'},
+        'updated_at': '2026-10-02T00:00:00Z',
     }
     paths = []
 
@@ -42,6 +43,7 @@ def test_get_pull_request_without_gh(no_gh, monkeypatch):
         'url': 'https://github.com/E3SM-Project/Omega/pull/5',
         'headRefOid': 'a' * 40,
         'baseRefName': 'develop',
+        'updatedAt': '2026-10-02T00:00:00Z',
     }
 
 
@@ -98,3 +100,8 @@ def test_get_requester(no_gh):
 def test_post_comment_needs_gh(no_gh):
     with pytest.raises(pr_test_github.GitHubError, match=f'{REPO}#5'):
         pr_test_github.post_comment(REPO, 5, '/work/report.md')
+
+
+def test_update_comment_needs_gh(no_gh):
+    with pytest.raises(pr_test_github.GitHubError, match='nothing was changed'):
+        pr_test_github.update_comment(REPO, 7, '/work/report.md')

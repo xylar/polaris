@@ -144,7 +144,7 @@ and that component may have a model of its own to find or build.  Each
 component with a model has its own flags for this:
 
 ```bash
-polaris setup -t e3sm/init/<mesh>/component_inputs/tasks/all \
+polaris setup -t e3sm/init/<mesh>/component_inputs/tasks/mpas-ocean/all \
   -m $MACHINE -w $WORKDIR --ocean_path $OCEAN_BUILD
 ```
 
@@ -457,6 +457,12 @@ width rather than waiting for its target.  How many tasks a step runs on
 therefore depends on what else is running, which model steps are tested to
 tolerate: their results are bit-for-bit identical across task counts.
 
+A step whose results depend on its task count, such as one that makes a
+mapping file, sets `fixed_task_count`.  Its width is then its target, sized
+against the whole allocation before anything starts, so it waits until that
+many cores are free.  It runs on the same task count as `polaris serial`
+gives it in the same allocation.
+
 ### Choosing a serial or concurrent job script
 
 `polaris setup` and `polaris suite` write a `polaris parallel` job script by
@@ -511,6 +517,14 @@ where a fixed allocation would take twice as long.
 On a machine whose nodes are counted by GPUs, the same rule is applied in
 GPUs to the steps that use them and in cores to all steps, and the job asks
 for whichever needs more nodes.
+
+Memory is counted the same way, from the steps that declared it, each at its
+width, and the job asks for whichever of its cores and its memory needs more
+nodes.  A step that declared no memory is budgeted its cores' share of a
+node, which the cores already size the job for, so only a step that said it
+needs more than that can make a job bigger.  A job whose steps take turns is
+not sized by memory: `polaris serial` launches a step on as few nodes as its
+tasks need, so a node added for its memory would go unused.
 
 ### Reading a run afterwards
 

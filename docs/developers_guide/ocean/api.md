@@ -64,8 +64,18 @@
 
    climatology.Climatology
    climatology.Climatology.setup
-   climatology.Climatology.run
+   climatology.Climatology.constrain_resources
+   climatology.Climatology.runtime_setup
    climatology.get_climatology_variables
+
+   climatology_commands.ClimatologyCommands
+   climatology_commands.climatology_commands
+   climatology_commands.computed_seasons
+   climatology_commands.rename_commands
+   climatology_commands.write_plan
+   climatology_commands.interleave_ranks
+   climatology_commands.run_rank
+   climatology_commands.launcher_rank
 
    climatology_maps.ClimatologyMaps
    climatology_maps.ClimatologyMaps.setup
@@ -98,6 +108,7 @@
    ncclimo.find_climatology_file
 
    publish.Publish
+   publish.Publish.site_dirname
 
    sim_files.SimFile
    sim_files.AnalysisStream
@@ -115,6 +126,7 @@
    sim_files.SimulationFiles.moc_files
    sim_files.read_omega_config
    sim_files.expand_template
+   sim_files.find_file
    sim_files.check_files_exist
    sim_files.check_month_covered
    sim_files.year_range_key
@@ -727,6 +739,24 @@
    Jra55VizStep.run
 ```
 
+### realistic_global.forcing.shortwave_extinction
+
+```{eval-rst}
+.. currentmodule:: polaris.tasks.ocean.realistic_global.forcing.shortwave_extinction
+
+.. autosummary::
+   :toctree: generated/
+
+   get_shortwave_extinction_steps
+
+   ShortwaveExtinctionProductStep
+   ShortwaveExtinctionProductStep.setup
+   ShortwaveExtinctionProductStep.run
+
+   product.compute_extinction
+   product.monthly_insolation
+```
+
 ### realistic_global.analysis_output
 
 ```{eval-rst}
@@ -745,6 +775,37 @@
    AnalysisOutputForward.dynamic_model_config
 
    forward.get_monthly_filenames
+
+   AnalysisRestart
+
+   AnalysisRestartStep
+   AnalysisRestartStep.setup
+   AnalysisRestartStep.dynamic_model_config
+
+   AnalysisRestartValidate
+   AnalysisRestartValidate.run
+
+   restart.get_analysis_restart_filenames
+   restart_validate.compare_datasets_exactly
+
+   SamplingConvergence
+
+   SampledForward
+   SampledForward.setup
+   SampledForward.dynamic_model_config
+
+   SamplingAnalysis
+   SamplingAnalysis.run
+
+   sampling.get_sampling_mean_filenames
+   sampling_analysis.fit_order
+   sampling_analysis.get_history_fields
+   sampling_analysis.get_sample_times
+   sampling_analysis.relative_l2_error
+   sampling_analysis.relative_max_difference
+   sampling_analysis.select_period
+   sampling_analysis.weighted_mean
+   start_time.check_start_time
 ```
 
 ### realistic_global.restart
@@ -794,6 +855,7 @@
    stage.ForwardStage
    stage.ForwardStage.from_config
    stage.ForwardStage.model_replacements
+   stage.ForwardStage.time_step_seconds
    stage.ForwardStage.stats_period
    stage.ForwardStage.stats_filename
    stage.ForwardStage.bottom_drag_options
@@ -895,6 +957,14 @@
    remap_jra55.check_no_missing_cells
    remap_jra55.stress_to_cartesian
    remap_jra55.cartesian_to_stress
+
+   shortwave_extinction_map.ShortwaveExtinctionMapStep
+   shortwave_extinction_map.ShortwaveExtinctionMapStep.setup
+   shortwave_extinction_map.ShortwaveExtinctionMapStep.runtime_setup
+
+   remap_shortwave_extinction.RemapShortwaveExtinctionStep
+   remap_shortwave_extinction.RemapShortwaveExtinctionStep.setup
+   remap_shortwave_extinction.RemapShortwaveExtinctionStep.run
 
    pstar_init.RealisticPStarInitStep
    pstar_init.RealisticPStarInitStep.setup

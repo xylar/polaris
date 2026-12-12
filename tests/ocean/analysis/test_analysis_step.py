@@ -8,9 +8,10 @@ from polaris.analysis.manifest import (
     Manifest,
     read_fragment,
 )
+from polaris.analysis.product_step import ProductStep
 from polaris.tasks.ocean import Ocean
 from polaris.tasks.ocean.analysis import add_analysis_tasks
-from polaris.tasks.ocean.analysis.sim_files import year_range_key
+from polaris.tasks.ocean.analysis.sim_files import SimFile, year_range_key
 
 
 def _make_component():
@@ -126,7 +127,9 @@ def test_a_step_that_makes_no_products_writes_nothing(tmp_path):
         component, 'analysis/climatology_maps', 'climatology', tmp_path
     )
 
-    step.runtime_setup()
+    # the climatology's own runtime_setup() goes on to work out its commands
+    # from the simulation's files; the fragment is the base class's
+    ProductStep.runtime_setup(step)
 
     assert not os.path.exists(_fragment(step))
     with pytest.raises(ValueError, match='makes_products = False'):
@@ -146,3 +149,27 @@ def test_the_fragment_is_a_declared_output_of_the_steps_that_write_one():
 
     for name, step in maps.items():
         assert (FRAGMENT_FILENAME in step.outputs) == step.makes_products, name
+
+
+def test_copies_of_one_file_are_linked_under_their_own_names(tmp_path):
+    """A year split by a restart is in the archive and the run directory
+    under the same name, and both copies are read."""
+    step = _step(
+        _make_component(), 'analysis/global_stats', 'global_stats', tmp_path
+    )
+    step.input_filenames = []
+    step.add_sim_input_files(
+        [
+            SimFile(path='/archive/stats.0001.nc', year=1, month=None),
+            SimFile(path='/archive/stats.0002.nc', year=2, month=None),
+            SimFile(path='/run/stats.0002.nc', year=2, month=None),
+        ]
+    )
+
+    assert step.input_filenames == [
+        'stats.0001.nc',
+        'stats.0002.nc',
+        'stats.0002.2.nc',
+    ]
+    targets = {entry['filename']: entry['target'] for entry in step.input_data}
+    assert targets['stats.0002.2.nc'] == '/run/stats.0002.nc'

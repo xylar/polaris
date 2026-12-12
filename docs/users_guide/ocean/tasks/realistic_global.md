@@ -3,7 +3,7 @@
 # realistic_global
 
 The `realistic_global` task group contains tasks that use realistic global
-ocean meshes, bathymetry and forcing. It currently contains seven kinds of
+ocean meshes, bathymetry and forcing. It currently contains nine kinds of
 tasks:
 
 - {ref}`ocean-realistic-global-woa23`, a mesh-independent preprocessing task
@@ -24,6 +24,12 @@ tasks:
   tasks read.
 - {ref}`ocean-realistic-global-restart`, a short run continued from a restart,
   checking that it matches the uninterrupted run, history output included.
+- {ref}`ocean-realistic-global-analysis-output-restart`, a short Omega run
+  continued from a restart midway through an averaging period, checking that
+  the time means match the uninterrupted run.
+- {ref}`ocean-realistic-global-analysis-output-sampling-convergence`, short
+  Omega runs checking that time means converge as their sampling interval
+  shrinks.
 
 The arrows show where each kind of task gets its inputs:
 
@@ -37,6 +43,8 @@ flowchart LR
     database[("Polaris input database")] --> cached_forward
     database --> analysis_output
     database --> restart
+    database --> analysis_restart["analysis_output/restart"]
+    database --> sampling["analysis_output/sampling_convergence"]
 ```
 
 ## supported models
@@ -348,7 +356,9 @@ Both steps run serially.
 The `init` task creates a mesh-specific ocean initial condition (and, for
 Omega, a vertical-coordinate file) from the WOA23 hydrography and the culled
 mesh from `e3sm/init`, together with a surface forcing file from the JRA55-do
-wind stress.  There is one task for each base and unified mesh:
+wind stress.  For Omega, it also writes satellite-derived shortwave extinction
+coefficients to a file of their own.  There is one task for each base and
+unified mesh:
 
 ```bash
 polaris setup -t ocean/spherical/realistic_global/<mesh_name>/init ...
@@ -371,14 +381,20 @@ steps of its own:
    absolute salinity to the culled mesh.
 3. `jra55_map` and `remap_jra55` remap the JRA55-do wind stress to the culled
    mesh.  The step fails if the mapping leaves any cell uncovered.
-4. `pstar_init` builds the p-star vertical coordinate together with the
+4. For Omega, `extinction_product` builds the 1/12-degree shortwave extinction
+   product from the GMIS chlorophyll climatology.  `shortwave_extinction_map`
+   and `remap_shortwave_extinction` remap it to the culled mesh,
+   bilinearly by default, and write `shortwave_extinction_coeffs.nc`.
+   Coefficients are normalized by the mapped coverage.  The step fails
+   if any cell has poor coverage or a nonpositive coefficient.
+5. `pstar_init` builds the p-star vertical coordinate together with the
    temperature and salinity on it, since each depends on the other through
    the equation of state.  It also fits the bathymetry to the depths the
    vertical grid can represent and fills isolated bathymetry holes.
-5. `initial_state` writes `mesh.nc`, `init.nc` and, for Omega,
+6. `initial_state` writes `mesh.nc`, `init.nc` and, for Omega,
    `vert_coord.nc`.
-6. `forcing` writes `forcing.nc` with the wind stress on the mesh.
-7. `viz` writes sanity-check plots and ParaView exports for the initial
+7. `forcing` writes `forcing.nc` with the wind stress on the mesh.
+8. `viz` writes sanity-check plots and ParaView exports for the initial
    condition and vertical coordinate: an `initial_state_summary.png` figure of
    histograms, a `vertical_coordinate.png` structure figure, global maps of
    temperature and salinity at several depths (plus surface and seafloor) and
@@ -386,10 +402,11 @@ steps of its own:
    ocean basins, and `xdmf/` subdirectories for ParaView.  For Omega, native
    surface/bottom pressure maps and a TEOS-10 in-situ density
    (stratification) check are also produced.  Global maps of the on-mesh wind
-   stress components and magnitude are also written, which is where remapping
-   artifacts would show up.
+   stress components and magnitude (and, for Omega, the extinction
+   coefficients) are also written, which is where remapping artifacts would
+   show up.
 
-Steps 5 to 7 write files for one model and live in `init/<model>/`; see
+Steps 6 to 8 write files for one model and live in `init/<model>/`; see
 {ref}`ocean-realistic-global-model-directories`.
 
 On large meshes, `viz` is the most expensive step: it took 33 minutes of a
@@ -456,6 +473,22 @@ for MPAS-Ocean.  Both models take zonal and meridional components at cell
 centers and project onto edges themselves.  Surface restoring and the thermal
 and freshwater fluxes are future work.  The settings that switch the forcing on
 in the model are described under [forward](#ocean-realistic-global-forward).
+
+### shortwave extinction
+
+For Omega, `shortwave_extinction_coeffs.nc` holds the red- and blue-band
+shortwave extinction coefficients `ExtinctionCoeffRedCell` and
+`ExtinctionCoeffBlueCell` (m^-1) used by Omega's shortwave penetration.  They
+are an insolation-weighted annual mean computed from the GMIS MODIS-Aqua
+monthly chlorophyll-a climatology with the Manizza et al. (2005) relations,
+with a constant chlorophyll of 0.1 mg m^-3 where there are no observations
+(perennial sea ice and the Antarctic coast).  The `extinction_product` step
+downloads the GMIS files and builds the product.
+
+The file is not part of the initial state.  It is the default file of Omega's
+`ShortwaveExtinctionIn` stream, which reads it on every startup, including
+restarts.  MPAS-Ocean uses a different shortwave scheme and does not have
+these fields.
 
 ### time step and run duration
 
@@ -535,6 +568,24 @@ indian_meridional = 80.0, -60.0, 80.0, 25.0
 # Southern Ocean zonal section near 60 S (waypoints around the globe)
 southern_ocean_zonal = -180.0, -60.0, -90.0, -60.0, 0.0, -60.0, 90.0, -60.0,
     180.0, -60.0
+
+
+# Options for remapping the shortwave extinction coefficients to the MPAS mesh
+[shortwave_extinction]
+
+# Remapping method, bilinear or conserve.  Conservative remapping averages
+# the 1/12-degree source over each cell, but its weights cover a few cells by
+# a fraction of a percent more or less than their area.
+method = bilinear
+
+# Floors on the number of MPI tasks for building the mapping file.  The
+# 1/12-degree source has 9.3 million cells, so it, not the target mesh, sets
+# the cost.  On a Perlmutter CPU node, bilinear weights took 180 s to a 240 km
+# mesh and 137 s to a 10 km mesh with 128 tasks.  Conservative weights to
+# icos240km took 85 s with 128 tasks and 182 s with 32; a single task did not
+# finish in 26 minutes.
+ntasks = 128
+min_tasks = 32
 ```
 
 The mapping steps use the `map_tool` option in the `[mapping]` section,
@@ -980,8 +1031,10 @@ Blank `pressure_gradient_type` leaves the MPAS-Ocean Registry default of
 
 `config_Redi_min_layers_diag_terms` is pinned to 0 in `forward.yaml` rather
 than being an option — the Registry default of 6 skips the Redi diagnostic
-terms in the top six layers, and Compass computes them everywhere.  It has an
-effect only where Redi is on.
+terms in the top six layers, and Compass computes them everywhere.
+`config_Redi_maximum_slope` is pinned to E3SM's 0.01; with the Registry
+default of 0.3, Redi alone pushes some temperatures more than 10 °C outside
+their initial range within weeks.  Both have an effect only where Redi is on.
 
 ### time integrator
 
@@ -1313,9 +1366,8 @@ As for the `forward` or `cached_forward` task on the same mesh; see
 The run uses the mesh's split time steps and momentum viscosities, given in
 {ref}`ocean-realistic-global-forward`.  It lasts 365 days from `0001-01-01`,
 one year on the No Leap calendar.  The history stream and restarts are written
-monthly, because Omega requires the restart interval to be a multiple of every
-averaging period.  These are runs for testing the analysis, not
-scientifically valid simulations.
+monthly, so the year can be continued from any month.  These are runs for
+testing the analysis, not scientifically valid simulations.
 
 ### config options
 
@@ -1363,6 +1415,159 @@ moc_num_bins = 60
 
 The number of cores used by the `forward` step is determined algorithmically
 from the number of cells in the mesh.  The `global_stats` step runs serially.
+
+(ocean-realistic-global-analysis-output-restart)=
+
+## analysis_output/restart
+
+This task checks that a run continued from a restart midway through an
+averaging period writes the same time means as the uninterrupted run.
+It is the regression test for Omega's checkpointing of the partial sums of its
+temporal reductions
+([E3SM-Project/Omega#611](https://github.com/E3SM-Project/Omega/pull/611)).
+It is part of the `omega_pr` suite, and can be set up with:
+
+```bash
+polaris setup -t ocean/spherical/realistic_global/e3sm-qu240/analysis_output/restart ...
+```
+
+### description
+
+The steps are those of the {ref}`ocean-realistic-global-restart` task, with
+the `MonthlyAverages`, `MOC` and `GlobalStats` analysis groups averaging over
+2-day periods:
+
+1. `full_run` covers two periods, four days, and writes a restart one day
+   in, halfway through the first period.
+2. `restart_run` continues from that restart to the end of the second period.
+3. `validate` compares every variable in every time-mean file of
+   `restart_run` with `full_run`, bit for bit, including the time and its
+   bounds.  It also compares the state in the history, as the `restart` task
+   does, so that a model restart that is not exact can be told from analysis
+   output that is not.
+
+Each group accumulates in a different way, so that the restart is checked for
+each: `MonthlyAverages` every time step, `MOC` every 16 hours
+(`3perPeriod`), so that the restart falls between two samples, and
+`GlobalStats` every 6 hours (`6hour`), so that the restart falls on a sample.
+
+The time means are written to `means_2DaysTimeStats.<date>.nc`,
+`moc_2DaysTimeStats.<date>.nc` and `global_stats_2DaysTimeStats`, where the
+date is the end of each period.
+
+### mesh, vertical grid, initial conditions and forcing
+
+As for the {ref}`ocean-realistic-global-restart` task.
+
+### time step and run duration
+
+Every step is a `split_explicit` `cached_forward` run on `e3sm-qu240` with
+that mesh's time steps and viscosity, as for the `restart` task.  The full run
+lasts four days and the restart run three, with a history frame every day.
+
+### config options
+
+The task reads the `[realistic_global_forward]` options and the
+`moc_num_bins` option of `[analysis_output]`, including the per-mesh ones for
+`e3sm-qu240`.  The periods, run durations and sampling intervals are fixed by
+the task, since the restart has to fall midway through a period.  The task
+also requires the default `start_time`, `0001-01-01_00:00:00`, since the
+names of its time-mean files assume it.
+
+### cores
+
+The number of cores used by each forward step is determined algorithmically
+from the number of cells in the mesh.  The `validate` step runs serially.
+
+(ocean-realistic-global-analysis-output-sampling-convergence)=
+
+## analysis_output/sampling_convergence
+
+This task checks that Omega's time means converge at first order as the
+interval at which they sample the model shrinks, and that a sampled mean is
+the mean of the model state at its samples.  It tests the `SamplingInterval`
+option of Omega's temporal reductions
+([E3SM-Project/Omega#611](https://github.com/E3SM-Project/Omega/pull/611)).
+It is part of the `omega_nightly` suite, and can be set up with:
+
+```bash
+polaris setup -t ocean/spherical/realistic_global/e3sm-qu240/analysis_output/sampling_convergence ...
+```
+
+### description
+
+The task contains six steps:
+
+1. `reference` averages over 1-day periods, sampling every time step.
+2. `sampled_2_steps`, `sampled_4_steps`, `sampled_8_steps` and
+   `sampled_16_steps` sample every 2, 4, 8 and 16 time steps.  The last also
+   writes a history snapshot at every sample.
+3. `analysis` computes the error of each sampled run's means for each field as
+   the relative L2 norm of their difference from the reference means, over
+   both periods.  A mean of samples taken at the end of each sampling interval
+   differs from the every-step mean at first order in the sampling interval
+   minus the time step, so the order of convergence is fit against that.  The
+   errors are written to `convergence.csv` and plotted in `convergence.png`.
+   The order is checked for the fields in `convergence_fields`: the error of
+   the mean pseudo-thickness levels off rather than falling once the sampling
+   interval reaches about half an hour, so it is plotted but not checked.
+   Then the history snapshots of `sampled_16_steps` are checked to be at the
+   times it samples at, every 16 time steps, and its means are compared with
+   the means of the snapshots in each period.  Omega weights the means of
+   temperature and salinity by pseudo-thickness and those of normal velocity
+   by `FluxPseudoThickEdge`, so the snapshot means are weighted the same way,
+   and `FluxPseudoThickEdge` is written to the history too.
+
+### mesh, vertical grid, initial conditions and forcing
+
+As for the {ref}`ocean-realistic-global-restart` task.
+
+### time step and run duration
+
+Every step is an `rk4` `cached_forward` run on `e3sm-qu240`, with that mesh's
+10-minute RK4 time step, so the sampling intervals are 20 minutes to about
+2.7 hours, short compared with the inertial period.  Each run lasts two days.
+
+### config options
+
+The task reads the `[realistic_global_forward]` options, including the
+per-mesh ones for `e3sm-qu240` and those of the `rk4` variant, and its own.
+Like `analysis_output/restart`, it requires the default `start_time`.  Its
+own options are:
+
+```cfg
+# Options for the convergence of time means with their sampling interval
+[analysis_output_sampling]
+
+# The fields to average, by their Omega names.  The run with the coarsest
+# sampling also writes each of them, and any field that weights its mean, to
+# its history at every sample, so each must be a field that the History
+# stream can write.
+fields = Temperature, Salinity, NormalVelocity, PseudoThickness
+
+# The fields whose order of convergence is checked.  The error of the mean
+# pseudo-thickness levels off rather than falling at first order once the
+# sampling interval reaches about half an hour, presumably because of
+# barotropic oscillations faster than that, so it is plotted but not checked.
+convergence_fields = Temperature, Salinity, NormalVelocity
+
+# The bounds on the order of convergence of each checked field's time mean
+# with the sampling interval.  The mean of samples taken at the end of each
+# sampling interval differs from the every-step mean at first order.
+order_min = 0.8
+order_max = 1.2
+
+# The largest relative difference allowed between the time means of the run
+# with the coarsest sampling and the means of the history snapshots it wrote
+# at its samples, weighted as Omega weights them.  The two sum the same
+# values in a different order.
+exact_rtol = 1.0e-12
+```
+
+### cores
+
+The number of cores used by each forward step is determined algorithmically
+from the number of cells in the mesh.  The `analysis` step runs serially.
 
 (ocean-realistic-global-dynamic-adjustment)=
 

@@ -13,7 +13,13 @@ INDEX_FILENAME = 'index.html'
 GALLERIES_DIRNAME = 'galleries'
 
 
-def generate_site(published, output_path, simulation_name, provenance=None):
+def generate_site(
+    published,
+    output_path,
+    simulation_name,
+    provenance=None,
+    provenance_files=None,
+):
     """
     Generate the static site over the products that have been published
 
@@ -42,7 +48,13 @@ def generate_site(published, output_path, simulation_name, provenance=None):
     provenance : dict, optional
         Labels and values recording what produced the results, shown in the
         footer of every page.  By default, the provenance of the Polaris that
-        is running, from :py:func:`polaris.provenance.get_summary`.
+        is running, from :py:func:`polaris.provenance.get_summary`.  A
+        ``generated`` entry is added with the current time unless it has one.
+
+    provenance_files : list of dict, optional
+        Files recording what produced the results, such as the config files,
+        linked from the footer of every page, as
+        :py:func:`~polaris.analysis.publish.publish_provenance` returned them
 
     Returns
     -------
@@ -52,7 +64,11 @@ def generate_site(published, output_path, simulation_name, provenance=None):
     if provenance is None:
         provenance = get_summary()
     provenance = dict(provenance)
-    provenance['generated'] = datetime.now().isoformat(timespec='seconds')
+    provenance.setdefault(
+        'generated', datetime.now().isoformat(timespec='seconds')
+    )
+    if provenance_files is None:
+        provenance_files = []
 
     groups = _build_groups(published)
     environment = Environment(
@@ -65,6 +81,7 @@ def generate_site(published, output_path, simulation_name, provenance=None):
     shared = {
         'title': f'Analysis of {simulation_name}',
         'provenance': list(provenance.items()),
+        'provenance_files': provenance_files,
     }
 
     filenames = [
@@ -97,6 +114,7 @@ def generate_site(published, output_path, simulation_name, provenance=None):
                     **shared,
                 )
             )
+    _remove_stale_galleries(galleries_path, filenames)
     return filenames
 
 
@@ -127,6 +145,18 @@ def gallery_filename(group, gallery, key=None):
     if key is not None:
         parts.append(key)
     return f'{"_".join(parts)}.html'
+
+
+def _remove_stale_galleries(galleries_path, filenames):
+    """
+    Remove the gallery pages an earlier run wrote and this one did not, so
+    that no page is left showing products that are no longer published
+    """
+    written = {os.path.abspath(filename) for filename in filenames}
+    for name in os.listdir(galleries_path):
+        path = os.path.abspath(os.path.join(galleries_path, name))
+        if name.endswith('.html') and path not in written:
+            os.remove(path)
 
 
 def _build_groups(published):

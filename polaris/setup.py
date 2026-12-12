@@ -318,8 +318,8 @@ def setup_tasks(
             basic_config, suite_component, suite_name
         )
         concurrent = _run_steps_concurrently(suite_config)
-        concurrent_cores, concurrent_gpus = (
-            _get_concurrent_resources(tasks) if concurrent else (None, None)
+        concurrent_cores, concurrent_gpus, memory = _get_job_resources(
+            tasks, concurrent
         )
         job_options = write_job_script(
             config=suite_config,
@@ -330,6 +330,7 @@ def setup_tasks(
             min_gpus=max_of_min_gpus,
             concurrent_cores=concurrent_cores,
             concurrent_gpus=concurrent_gpus,
+            memory=memory,
             work_dir=work_dir,
             suite=suite_name,
             concurrent=concurrent,
@@ -437,6 +438,7 @@ def setup_task(
                 min_cores=min_cores,
                 target_gpus=gpus,
                 min_gpus=min_gpus,
+                memory=_memory_width(step),
                 work_dir=step.work_dir,
             )
         step.setup_complete = True
@@ -461,10 +463,8 @@ def setup_task(
             max_of_min_gpus,
         ) = _get_required_resources({path: task})
         concurrent = _run_steps_concurrently(task.config)
-        concurrent_cores, concurrent_gpus = (
-            _get_concurrent_resources({path: task})
-            if concurrent
-            else (None, None)
+        concurrent_cores, concurrent_gpus, memory = _get_job_resources(
+            {path: task}, concurrent
         )
         write_job_script(
             config=task.config,
@@ -475,6 +475,7 @@ def setup_task(
             min_gpus=max_of_min_gpus,
             concurrent_cores=concurrent_cores,
             concurrent_gpus=concurrent_gpus,
+            memory=memory,
             work_dir=task_dir,
             concurrent=concurrent,
         )
@@ -1219,9 +1220,48 @@ def _get_required_resources(tasks):
     )
 
 
+def _get_job_resources(tasks, concurrent):
+    """
+    Get the cores, GPUs and memory to size a job by, beyond the cores and
+    GPUs of its widest step
+
+    A job whose steps take turns is sized by its widest step alone.  Its
+    memory does not size it: ``polaris serial`` launches a step on as few
+    nodes as its tasks need, never with a placement spanning more, so a
+    node added for a step's memory would go unused.
+
+    Returns
+    -------
+    cores : int or None
+        The cores for a job whose steps run at once, or ``None``
+
+    gpus : int or None
+        The GPUs for a job whose steps run at once, or ``None``
+
+    memory : int or None
+        The memory in MB for a job whose steps run at once, or ``None``
+    """
+    if not concurrent:
+        return None, None, None
+    return _get_concurrent_resources(tasks)
+
+
+def _memory_width(step):
+    """
+    The memory in MB a step that declared memory needs at its width, or
+    ``None`` for a step that declared none.
+
+    What a step declares is for the step as a whole, so it is the same at
+    any width.  A step that declared nothing is budgeted its cores' share of
+    a node, which the cores already size a job for.
+    """
+    return step.memory
+
+
 def _get_concurrent_resources(tasks):
     """
-    Get the cores and GPUs for a job whose steps run at the same time.
+    Get the cores, GPUs and memory for a job whose steps run at the same
+    time.
 
     Each step is given a width, the geometric mean of its target and its
     minimum.  The allocation is the geometric mean of two extremes: the
@@ -1234,17 +1274,25 @@ def _get_concurrent_resources(tasks):
 
     A step shared between tasks appears once per task that runs it but is
     run once, so it is counted once.
+
+    Memory is found the same way, from the steps that declared it, each at
+    its width.  The rest are budgeted their cores' share of a node, which
+    the cores already size the job for, so memory counts only where a step
+    has said it needs more.  It is ``None`` if no step declared memory.
     """
     steps = _steps_to_size(tasks)
     graph = build_step_graph(steps)
     core_widths = {}
     gpu_widths = {}
+    memory_widths = {}
     for step in steps:
         core_widths[step.path] = _width(step.cores, step.min_cores)
         gpu_widths[step.path] = _width(step.gpus, step.min_gpus)
+        memory_widths[step.path] = (_memory_width(step) or 0) * _WIDTH_SCALE
     cores = _concurrent_allocation(graph, core_widths)
     gpus = _concurrent_allocation(graph, gpu_widths)
-    return cores, gpus
+    memory = _concurrent_allocation(graph, memory_widths)
+    return cores, gpus, memory or None
 
 
 def _steps_to_size(tasks):
@@ -1372,11 +1420,12 @@ def _get_basic_config(
 
     if build is not None:
         config.set('build', 'build', str(build), user=True)
-    compiler = os.environ['POLARIS_COMPILER']
-    mpi = os.environ['POLARIS_MPI']
     config.set('build', 'machine', machine, user=True)
-    config.set('build', 'compiler', compiler, user=True)
-    config.set('build', 'mpi', mpi, user=True)
+    compiler, mpi = _get_compiler_and_mpi(config)
+    if compiler is not None:
+        config.set('build', 'compiler', compiler, user=True)
+    if mpi is not None:
+        config.set('build', 'mpi', mpi, user=True)
     if cmake_flags is not None:
         config.set('build', 'cmake_flags', cmake_flags, user=True)
     if debug is not None:
@@ -1403,6 +1452,45 @@ def _get_basic_config(
     config.set('paths', 'base_work_dir', work_dir, user=True)
 
     return config
+
+
+def _get_compiler_and_mpi(config):
+    """
+    The compiler and MPI library to build models with
+
+    A deployed environment's load script sets ``POLARIS_COMPILER`` and
+    ``POLARIS_MPI``.  Without one, as when polaris is installed from
+    conda-forge, they come from the ``[deploy]`` section of the machine
+    config if it has one, and are otherwise left unset, since only building
+    a model needs them.
+
+    Parameters
+    ----------
+    config : polaris.config.PolarisConfigParser
+        The config options so far, including the machine's
+
+    Returns
+    -------
+    compiler : str or None
+        The compiler
+
+    mpi : str or None
+        The MPI library
+    """
+    compiler = os.environ.get('POLARIS_COMPILER')
+    if compiler is None and config.has_option('deploy', 'compiler'):
+        compiler = config.get('deploy', 'compiler')
+
+    mpi = os.environ.get('POLARIS_MPI')
+    mpi_option = f'mpi_{compiler}'
+    if (
+        mpi is None
+        and compiler is not None
+        and config.has_option('deploy', mpi_option)
+    ):
+        mpi = config.get('deploy', mpi_option)
+
+    return compiler, mpi
 
 
 def add_concurrent_steps_args(parser):
@@ -1720,9 +1808,33 @@ def _build_models(components_in_use, component_configs, machine):
 
         config = component_configs[component.name]
         if config.getboolean('build', 'build'):
+            _check_build_environment(component, config)
             component.build_model(config=config, machine=machine)
 
         component.check_model_version(config=config)
+
+
+def _check_build_environment(component, config):
+    """
+    Check that polaris is running in a deployment, which building a model
+    needs for its compilers, libraries and load script
+
+    Every load script that ``./deploy.py`` writes exports
+    ``POLARIS_LOAD_SCRIPT``.  Polaris installed from conda-forge has no load
+    script, so it can only run models that have already been built.
+    """
+    if 'POLARIS_LOAD_SCRIPT' in os.environ:
+        return
+    component_path = config.get('paths', 'component_path')
+    raise ValueError(
+        f'The {component.name} model needs to be built, either because '
+        f'--build was given or because no model was found in '
+        f'{component_path}.  Building a model needs a polaris deployment '
+        f'(./deploy.py in a clone of polaris, see the Quick Start for '
+        f'Developers), but this environment was not loaded from one.  Point '
+        f'--component_path (-p) at a model that has already been built '
+        f'instead.'
+    )
 
 
 def _get_model_flags(components_in_use):

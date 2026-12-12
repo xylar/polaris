@@ -20,6 +20,10 @@ PLOTS_DIRNAME = 'plots'
 #: The merged manifest at the root of the staging tree
 MERGED_FILENAME = 'manifest.json'
 
+#: The subdirectory of the staging tree holding the files that record what
+#: produced each publication, one subdirectory per publication
+PROVENANCE_DIRNAME = 'provenance'
+
 
 def published_basename(product, filename):
     """
@@ -72,6 +76,11 @@ def publish(
     size of the analysis; a product whose data file is not copied is
     published without one.
 
+    The staging tree belongs to one analysis, and the merged manifest
+    defines what is in it, so any plot, data file or thumbnail it no longer
+    names is removed: one published by an earlier run, for a product no
+    longer made, or before ``copy_data`` was turned off.
+
     Parameters
     ----------
     fragment_filenames : list of str
@@ -84,7 +93,7 @@ def publish(
         missing stops it before it runs.
 
     output_path : str
-        The root of the staging tree
+        The root of the staging tree for this analysis
 
     logger : logging.Logger, optional
         A logger for reporting what was published, which steps published
@@ -165,6 +174,8 @@ def publish(
         quality=thumbnail_quality,
     )
 
+    removed = _remove_unpublished(published, output_path)
+
     _report(
         published=published,
         fragment_count=len(fragment_filenames),
@@ -172,10 +183,63 @@ def publish(
         unwritten=unwritten,
         missing=missing,
         rendered=rendered,
+        removed=removed,
         logger=logger,
     )
     write_merged_manifest(published, output_path)
     return published, unwritten + missing
+
+
+def publish_provenance(sources, output_path, stamp, logger=None):
+    """
+    Publish the files that record what produced a publication
+
+    The files are copied into a directory of their own, named for the
+    publication, rather than over the files of an earlier one.  Gallery pages
+    an earlier publication left in the same directory must go on linking to
+    the config files that produced them, not to the ones of a later
+    publication.
+
+    Parameters
+    ----------
+    sources : list of tuple of str
+        The files to publish, each as ``(label, source, name)``: how the
+        page labels it, where it is now, and the name to publish it under
+
+    output_path : str
+        The directory the analysis is published into
+
+    stamp : str
+        The name of the directory the files are published into, unique to
+        this publication, such as the time it was made
+
+    logger : logging.Logger, optional
+        A logger for naming any file that is not on disk and so was not
+        published
+
+    Returns
+    -------
+    files : list of dict
+        One entry per published file, each with its ``label``, its ``name``
+        and its ``path`` relative to ``output_path``, in the order of
+        ``sources``
+    """
+    directory = os.path.join(PROVENANCE_DIRNAME, stamp)
+    os.makedirs(os.path.join(output_path, directory), exist_ok=True)
+
+    files = []
+    for label, source, name in sources:
+        if not os.path.isfile(source):
+            if logger is not None:
+                logger.warning(
+                    f'the {label} is not on disk, so it was not published: '
+                    f'{source}'
+                )
+            continue
+        path = os.path.join(directory, name)
+        shutil.copyfile(source, os.path.join(output_path, path))
+        files.append({'label': label, 'name': name, 'path': path})
+    return files
 
 
 def write_merged_manifest(published, output_path):
@@ -223,9 +287,6 @@ def _publish_product(
     for key, (source, basename) in targets.items():
         destination = os.path.join(plots_path, basename)
         if key == 'data' and not copy_data:
-            # a data file published by an earlier run would otherwise stay
-            # in the tree with nothing linking to it
-            _remove(destination)
             entry[key] = None
             continue
         _copy(source, destination)
@@ -297,8 +358,37 @@ def _add_thumbnails(
     return rendered
 
 
+def _remove_unpublished(published, output_path):
+    """
+    Remove the plots, data files and thumbnails the merged manifest no longer
+    names, which an earlier publish of the same analysis left behind
+    """
+    kept = set()
+    for entry in published:
+        for key in ('plot', 'data', 'thumbnail'):
+            if entry.get(key) is not None:
+                kept.add(os.path.normpath(entry[key]))
+    removed = 0
+    for dirname in (PLOTS_DIRNAME, THUMBNAILS_DIRNAME):
+        for name in sorted(os.listdir(os.path.join(output_path, dirname))):
+            relative = os.path.join(dirname, name)
+            path = os.path.join(output_path, relative)
+            if relative in kept or os.path.isdir(path):
+                continue
+            _remove(path)
+            removed += 1
+    return removed
+
+
 def _report(
-    published, fragment_count, empty, unwritten, missing, rendered, logger
+    published,
+    fragment_count,
+    empty,
+    unwritten,
+    missing,
+    rendered,
+    removed,
+    logger,
 ):
     """Say what was published, and name anything that was not"""
     if logger is None:
@@ -307,6 +397,11 @@ def _report(
         f'published {len(published)} products from {fragment_count} '
         f'manifests, rendering {rendered} thumbnails'
     )
+    if removed:
+        logger.info(
+            f'removed {removed} files that an earlier publish left and that '
+            f'are no longer published'
+        )
     if empty:
         # a step that ran and made nothing is an absence in the gallery, so
         # the log is the only place it is named at all

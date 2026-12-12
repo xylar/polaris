@@ -8,7 +8,12 @@ import omega_pr_setup
 import pr_test_github
 import pr_test_report
 import pytest
-from omega_pr_fixtures import CIME_ENV, finish_coupled_tests, make_tester
+from omega_pr_fixtures import (
+    CIME_ENV,
+    finish_coupled_tests,
+    make_tester,
+    mock_github,
+)
 from omega_pr_manifest import MARKER_PREFIX, UPSTREAM
 
 SUITE_MD = """### Polaris `omega_pr` suite
@@ -295,6 +300,21 @@ def test_report_before_coupled_tests_finish(tester, monkeypatch):
         )
 
 
+def test_report_warns_when_the_pr_moved(finished, monkeypatch, capsys):
+    fixture, manifest, _ = finished
+    mock_github(monkeypatch, 'f' * 40)
+
+    text, _ = omega_pr_report.run_report(
+        fixture.config, fixture.fork, manifest.branch
+    )
+
+    assert (
+        f'E3SM-Project/Omega#5 has moved to ffffffffff, but this test '
+        f'branch tests {manifest.pr_head[:10]}.'
+    ) in capsys.readouterr().err
+    assert '## Testing on chrysalis' in text
+
+
 def test_report_before_the_jobs_finish(finished):
     fixture, manifest, state = finished
     Path(state.pr_work_dir, 'omega_pr_output_for_pr.md').unlink()
@@ -365,7 +385,10 @@ def test_post_file(finished, tmp_path, monkeypatch):
     )
     posted = _mock_post(monkeypatch)
 
-    assert pr_test_report.post_file(UPSTREAM, 5, path, MARKER_PREFIX) == URL
+    assert pr_test_report.post_file(UPSTREAM, 5, path, MARKER_PREFIX) == (
+        URL,
+        False,
+    )
     assert posted == [(UPSTREAM, 5, path)]
 
     with pytest.raises(ValueError, match='for PR 5, not 6'):
@@ -402,6 +425,8 @@ def _mock_post(monkeypatch):
         return URL
 
     monkeypatch.setattr(pr_test_github, 'post_comment', post_comment)
+    # no earlier comment to update
+    monkeypatch.setattr(pr_test_github, 'gh_usable', lambda: False)
     return posted
 
 

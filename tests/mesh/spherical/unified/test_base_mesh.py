@@ -1,12 +1,17 @@
 import json
 
 import numpy as np
+import pytest
+import xarray as xr
 
 from polaris.component import Component
 from polaris.mesh.spherical.unified import (
     UnifiedBaseMeshStep,
 )
-from polaris.mesh.spherical.unified.base_mesh import _read_geojson_line_mesh
+from polaris.mesh.spherical.unified.base_mesh import (
+    _drop_constraints_near_ocean,
+    _read_geojson_line_mesh,
+)
 from polaris.tasks.mesh.spherical.unified.base_mesh.viz import (
     CONUS_EXTENT,
     _estimate_dc_edge_from_area_cell,
@@ -24,6 +29,7 @@ def test_estimate_dc_edge_from_area_cell_matches_regular_hexagon():
 
 
 def test_unified_base_mesh_step_writes_river_geometry(tmp_path, monkeypatch):
+    jigsawpy = pytest.importorskip('jigsawpy')
     step = UnifiedBaseMeshStep(
         component=Component(name='mesh'),
         subdir='spherical/unified/test/base_mesh',
@@ -66,12 +72,9 @@ def test_unified_base_mesh_step_writes_river_geometry(tmp_path, monkeypatch):
     def fake_savemsh(filename, mesh):
         saved_meshes[filename] = mesh
 
+    monkeypatch.setattr(jigsawpy, 'savemsh', fake_savemsh)
     monkeypatch.setattr(
-        'polaris.mesh.spherical.unified.base_mesh.jigsawpy.savemsh',
-        fake_savemsh,
-    )
-    monkeypatch.setattr(
-        'polaris.mesh.spherical.unified.base_mesh.savejig',
+        'polaris.mesh.spherical.unified.base_mesh.write_jigsaw_config',
         lambda *args, **kwargs: None,
     )
     monkeypatch.setattr(
@@ -82,8 +85,11 @@ def test_unified_base_mesh_step_writes_river_geometry(tmp_path, monkeypatch):
     lon = np.array([-10.0, 0.0, 10.0])
     lat = np.array([-5.0, 5.0])
     cell_width = np.full((lat.size, lon.size), 30.0)
+    _write_land_sizing_field(tmp_path, lat, lon)
 
     step.config.set('river_network', 'base_mesh_simplify_tolerance_km', '2.0')
+    step.config.set('river_network', 'base_mesh_river_constraints', 'true')
+    step.config.set('river_network', 'base_mesh_clip_distance_km', '20.0')
     step.make_jigsaw_mesh(lon=lon, lat=lat, cell_width=cell_width)
 
     geom = saved_meshes['geom.msh']
@@ -103,6 +109,7 @@ def test_unified_base_mesh_step_writes_river_geometry(tmp_path, monkeypatch):
 def test_unified_base_mesh_step_uses_prepared_clipped_river_geometry(
     tmp_path, monkeypatch
 ):
+    jigsawpy = pytest.importorskip('jigsawpy')
     step = UnifiedBaseMeshStep(
         component=Component(name='mesh'),
         subdir='spherical/unified/test/base_mesh',
@@ -134,12 +141,9 @@ def test_unified_base_mesh_step_uses_prepared_clipped_river_geometry(
     def fake_savemsh(filename, mesh):
         saved_meshes[filename] = mesh
 
+    monkeypatch.setattr(jigsawpy, 'savemsh', fake_savemsh)
     monkeypatch.setattr(
-        'polaris.mesh.spherical.unified.base_mesh.jigsawpy.savemsh',
-        fake_savemsh,
-    )
-    monkeypatch.setattr(
-        'polaris.mesh.spherical.unified.base_mesh.savejig',
+        'polaris.mesh.spherical.unified.base_mesh.write_jigsaw_config',
         lambda *args, **kwargs: None,
     )
     monkeypatch.setattr(
@@ -150,8 +154,11 @@ def test_unified_base_mesh_step_uses_prepared_clipped_river_geometry(
     lon = np.array([0.0, 180.0, 360.0])
     lat = np.array([-10.0, 10.0])
     cell_width = np.full((lat.size, lon.size), 30.0)
+    _write_land_sizing_field(tmp_path, lat, lon)
 
     step.config.set('river_network', 'base_mesh_simplify_tolerance_km', '2.0')
+    step.config.set('river_network', 'base_mesh_river_constraints', 'true')
+    step.config.set('river_network', 'base_mesh_clip_distance_km', '20.0')
     step.make_jigsaw_mesh(lon=lon, lat=lat, cell_width=cell_width)
 
     geom = saved_meshes['geom.msh']
@@ -165,7 +172,87 @@ def test_unified_base_mesh_step_uses_prepared_clipped_river_geometry(
     )
 
 
+def test_unified_base_mesh_step_can_skip_river_constraints(
+    tmp_path, monkeypatch
+):
+    jigsawpy = pytest.importorskip('jigsawpy')
+    step = UnifiedBaseMeshStep(
+        component=Component(name='mesh'),
+        subdir='spherical/unified/test/base_mesh',
+    )
+    step.work_dir = str(tmp_path)
+    step.opts.hfun_file = 'hfun.msh'
+    step.opts.geom_file = 'geom.msh'
+    step.opts.jcfg_file = 'jigsaw.jig'
+
+    # no river network file is written: with the constraints off, the step
+    # must not read one
+    saved_meshes = {}
+
+    def fake_savemsh(filename, mesh):
+        saved_meshes[filename] = mesh
+
+    monkeypatch.setattr(jigsawpy, 'savemsh', fake_savemsh)
+    monkeypatch.setattr(
+        'polaris.mesh.spherical.unified.base_mesh.write_jigsaw_config',
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        'polaris.mesh.spherical.unified.base_mesh.check_call',
+        lambda *args, **kwargs: None,
+    )
+
+    lon = np.array([0.0, 180.0, 360.0])
+    lat = np.array([-10.0, 10.0])
+    cell_width = np.full((lat.size, lon.size), 30.0)
+
+    step.config.set('river_network', 'base_mesh_simplify_tolerance_km', '2.0')
+    step.config.set('river_network', 'base_mesh_river_constraints', 'false')
+    step.make_jigsaw_mesh(lon=lon, lat=lat, cell_width=cell_width)
+
+    geom = saved_meshes['geom.msh']
+    assert geom.mshID == 'ELLIPSOID-MESH'
+    assert geom.vert2.size == 0
+    assert geom.edge2.size == 0
+
+
+def test_drop_constraints_near_ocean_drops_edges_by_the_ocean():
+    pytest.importorskip('jigsawpy')
+    from polaris.mesh.spherical.jigsaw import import_jigsawpy
+
+    temp = import_jigsawpy().jigsaw_msh_t()
+    # ocean west of the prime meridian, on a 1-degree global grid
+    lat = np.arange(-89.5, 90.0, 1.0)
+    lon = np.arange(-179.5, 180.0, 1.0)
+    ocean_mask = np.broadcast_to(lon < 0.0, (lat.size, lon.size))
+
+    # nodes on the equator: in the ocean, then 105, 283 and 393 km from the
+    # nearest ocean cell center, at (+/-0.5, -0.5)
+    node_lon = np.radians([-10.0, 0.3, 2.0, 3.0])
+    vert2 = np.zeros(4, dtype=temp.VERT2_t)
+    vert2['coord'][:, 0] = node_lon
+    edge2 = np.zeros(3, dtype=temp.EDGE2_t)
+    edge2['index'] = [[0, 1], [1, 2], [2, 3]]
+    edge2['IDtag'] = [1, 1, 1]
+
+    vert2, edge2 = _drop_constraints_near_ocean(
+        vert2=vert2,
+        edge2=edge2,
+        ocean_mask=ocean_mask,
+        lat=lat,
+        lon=lon,
+        clip_distance_km=150.0,
+        earth_radius_km=6371.0,
+    )
+
+    np.testing.assert_allclose(
+        np.degrees(vert2['coord'][:, 0]), np.array([2.0, 3.0])
+    )
+    np.testing.assert_array_equal(edge2['index'], np.array([[0, 1]]))
+
+
 def test_read_geojson_line_mesh_deduplicates_shared_endpoints(tmp_path):
+    pytest.importorskip('jigsawpy')
     # Two LineString features that share the endpoint [10.0, 5.0]. Without
     # deduplication this creates two coincident vert2 entries, which causes
     # JIGSAW to produce degenerate mesh cells.
@@ -223,6 +310,7 @@ def test_read_geojson_line_mesh_deduplicates_shared_endpoints(tmp_path):
 
 
 def test_read_geojson_line_mesh_drops_degenerate_edges_after_dedup(tmp_path):
+    pytest.importorskip('jigsawpy')
     # A two-point LineString whose both points duplicate an interior vertex of
     # a longer feature. After deduplication the short feature collapses to a
     # single vertex and its constraint edge must be dropped.
@@ -275,3 +363,20 @@ def test_get_regional_extent_uses_conus_example_for_global_bounds():
     )
 
     assert extent == CONUS_EXTENT
+
+
+def _write_land_sizing_field(work_dir, lat, lon):
+    """
+    Write a sizing field with no effective ocean, so no constraint is
+    dropped for being near it.
+    """
+    ds = xr.Dataset(
+        dict(
+            effective_ocean_mask=(
+                ('lat', 'lon'),
+                np.zeros((lat.size, lon.size), dtype=np.int8),
+            )
+        ),
+        coords=dict(lat=lat, lon=lon),
+    )
+    ds.to_netcdf(work_dir / 'sizing_field.nc')

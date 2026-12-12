@@ -6,6 +6,7 @@
 :titlesonly: true
 
 e3sm_init_component_inputs
+e3sm_init_component_inputs_omega
 global_ocean_dynamic_adjustment
 global_ocean_forward
 global_ocean_init
@@ -16,6 +17,7 @@ landice_component
 mixed_layer_eddies
 ocean_analysis
 ocean_analysis_initial
+ocean_analysis_regional_moc
 omega_pr_testing
 overflow_nonlinear_eos
 polaris_update_testing
@@ -35,6 +37,7 @@ unified_mesh_build_sizing_field
 unified_mesh_create_base_mesh
 unified_mesh_cull_leak
 unified_mesh_dc_edge_noise
+unified_mesh_edge_repair
 vector_reconstruction
 woa23_start_month
 template

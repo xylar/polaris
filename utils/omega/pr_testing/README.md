@@ -11,6 +11,12 @@ machine's commands over ssh through the connections you open by logging
 in.  Frontier does not allow such connections, so an agent on Frontier tests
 its rows.  An agent on every machine also works, but is discouraged.
 
+If you use Claude Code, run `/remote-control` in both sessions: the one on
+your computer and the one on Frontier.  The two agents can then message
+each other, so the agent on your computer can hand off a new test branch
+and the agent on Frontier can say when its comment is posted, without you
+copying prompts between them.
+
 ## How it works
 
 1. **`init`** (your computer) merges the PR into its base branch and pushes
@@ -26,14 +32,17 @@ its rows.  An agent on every machine also works, but is discouraged.
    the PR's checks show it.  Otherwise it runs them and writes a comment
    with the result.
 3. **`setup`** (each machine) checks the Polaris checkout against the
-   manifest, reuses a matching baseline run if it finds one, and otherwise
+   manifest, warns if the PR has moved past the head the test branch was
+   made from, reuses a matching baseline run if it finds one, and otherwise
    builds and sets one up.  A baseline with its own Polaris commit is found
    or set up from a second checkout: by default the deployed checkout of
    `main` that the settings' `polaris_main` names, or the one whose load
    script `--baseline-load-script` gives.  It then builds and sets up the PR suite,
    prepares the CTests, and builds the coupled CIME tests (by default
    `ERS_D` and `PEM_D` of `T62_oQU240.COMEGA-IAF`, or those
-   `--coupled-tests` names) with `create_test --no-run`, in a clean shell
+   `--coupled-tests` names, with any testmods last, as in
+   `SMS_D_Ld3.T62_oQU240.COMEGA-IAF.omega-daily_output`) with
+   `create_test --no-run`, in a clean shell
    with the machine's `load_latest_cime_env.sh` sourced.  It prints the
    jobs, or submits them with `--submit`.  The coupled tests run only on
    the PR, since `ERS` and `PEM` tests compare a run with itself.  The PR suite, and a baseline it sets up, run their steps at
@@ -48,16 +57,25 @@ its rows.  An agent on every machine also works, but is discouraged.
 5. **`post`** posts a comment that `report` or `lint` wrote, once someone
    has read it.  Neither posts by itself.  A comment written on a machine
    without `gh` is copied unchanged to your computer and posted there.
+   A PR has one comment per machine: if you already have one for the
+   machine, from an earlier run or an earlier head of the PR, `post`
+   posts nothing and saves the earlier comment beside the new one.
+   Combine the two, then `post --update` replaces the earlier comment's
+   body.
 6. **`status`** lists which rows have been reported and whether they are
    for the PR's current head.  Given the test branch, it lists the rows to
    test from each machine.
-7. **`cleanup`** (each machine), only when you ask, lists the old runs,
-   baselines and Omega worktrees in `work_base`, and removes them with
-   `--delete`.  It keeps anything an open Omega or Polaris PR cites, which
-   **`cited`** lists on your computer, anything modified in the last few
-   days, and anything with a job still queued or running.  With
-   `--branches` on your computer, it also deletes the test branches of PRs
-   that have merged or closed.
+7. **`cleanup`** (each machine), the last step of testing there, lists
+   the old runs, baselines and Omega worktrees in `work_base`, and the
+   throw-away Polaris worktrees testers made beside the checkout, which
+   take several gigabytes each, often in your home directory.  It removes
+   them with `--delete`, which agents pass only with your permission.
+   Whatever a merged or closed PR left goes, however recent; an open PR's
+   runs and worktrees stay for a few days after it or they last changed.
+   It keeps anything an open Omega or Polaris PR cites, which **`cited`**
+   lists on your computer, and anything with a job still queued or
+   running.  With `--branches` on your computer, it also deletes the test
+   branches of PRs that have merged or closed.
 
 ## Setup
 
@@ -125,7 +143,7 @@ omega_pr_test.py post --pr 553 \
 
 omega_pr_test.py status --pr 553
 
-# cleaning up, when you choose to: on your computer
+# cleaning up, once a machine's comment is posted: on your computer
 omega_pr_test.py cited
 omega_pr_test.py cleanup --branches
 # copy <work_base>/cited_paths.txt to work_base on each machine, then there

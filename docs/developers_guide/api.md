@@ -270,6 +270,7 @@ seaice/api
 
    publish
    published_basename
+   publish_provenance
    write_merged_manifest
 ```
 
@@ -295,8 +296,12 @@ seaice/api
    :toctree: generated/
 
    PublishStep
+   PublishStep.setup
    PublishStep.run
+   PublishStep.provenance_sources
    PublishStep.output_path
+   PublishStep.site_dirname
+   PublishStep.site_path
 ```
 
 #### analysis.thumbnail
@@ -543,6 +548,7 @@ seaice/api
    QuasiUniformSphericalMeshStep.run
    QuasiUniformSphericalMeshStep.build_cell_width_lat_lon
    QuasiUniformSphericalMeshStep.make_jigsaw_mesh
+   QuasiUniformSphericalMeshStep.postprocess_jigsaw_mesh
 
    IcosahedralMeshStep
    IcosahedralMeshStep.setup
@@ -554,6 +560,10 @@ seaice/api
 
    spherical.quality.check_cell_polygon_quality
    spherical.quality.check_finite_mesh_values
+   spherical.jigsaw.JigsawOptions
+   spherical.jigsaw.JigsawOptions.to_jig
+   spherical.jigsaw.import_jigsawpy
+   spherical.jigsaw.write_jigsaw_config
 ```
 
 ### Spherical Base Meshes
@@ -626,6 +636,27 @@ seaice/api
    UnifiedBaseMeshStep.setup
    UnifiedBaseMeshStep.build_cell_width_lat_lon
    UnifiedBaseMeshStep.make_jigsaw_mesh
+   UnifiedBaseMeshStep.postprocess_jigsaw_mesh
+```
+
+```{eval-rst}
+.. currentmodule:: polaris.mesh.spherical.unified.edge_repair
+
+.. autosummary::
+   :toctree: generated/
+
+   EdgeRepairSettings
+   EdgeRepairSettings.from_config
+   repair_short_edges
+   OceanSizing
+   MeshEdges
+   CollapsedMesh
+   FlippedMesh
+   measure_edges
+   collapse_edges
+   non_delaunay_constraints
+   flip_non_delaunay_constraints
+   pinned_id_tags
 ```
 
 ```{eval-rst}
