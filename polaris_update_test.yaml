@@ -1,0 +1,69 @@
+schema_version: 1
+requester: xylar
+pull_request: 980
+pr_head: cf33a288679d4b1f97dea1a88b81805ecc4b7ee8
+polaris_version: 1.4.0-alpha.1
+omega_commit: 384a432a0dac5f96416e45ad0ab04fd94f59ba8c
+e3sm_commit: f4552203b85f148b0c1c9c5831c5d9b45b7622e2
+mali_commit: 5e80df1145350ba40bf7acea1218ede7e8046b55
+omega_merge:
+  commit: f8996104bf27fb884e9fd7c4fa2285e0633d2c42
+  pull_requests:
+  - pull_request: 763
+    commit: f04503af662bbef3f70417d8759fd187b43a07df
+  e3sm_pull_requests: []
+  fork: git@github.com:xylar/E3SM.git
+  branch: polaris-update-test/980-cf33a28-omega
+baseline:
+  polaris_commit: a28258727bdfa9628abc7b467f7c20b5ebd9e02b
+  polaris_version: 1.3.0-alpha.4
+  omega_commit: eb7d8b4db054cfe32620cab5b7685ea08634612d
+  e3sm_commit: 7003688b5bd9d717f529a15269153fd15d64b955
+  mali_commit: 5e80df1145350ba40bf7acea1218ede7e8046b55
+baseline_is_main: true
+rows:
+- machine: aurora
+  compiler: intel
+  mpi: mpich
+  model: omega
+- machine: aurora
+  compiler: intelgpu
+  mpi: mpich
+  model: omega
+- machine: chrysalis
+  compiler: gnu
+  mpi: openmpi
+  model: omega
+- machine: chrysalis
+  compiler: intel
+  mpi: openmpi
+  model: omega
+- machine: frontier
+  compiler: craygnu
+  mpi: mpich
+  model: omega
+- machine: frontier
+  compiler: craygnu-mphipcc
+  mpi: mpich
+  model: omega
+- machine: frontier
+  compiler: craycray
+  mpi: mpich
+  model: omega
+- machine: frontier
+  compiler: craycray-mphipcc
+  mpi: mpich
+  model: omega
+- machine: pm-cpu
+  compiler: gnu
+  mpi: mpich
+  model: omega
+- machine: pm-cpu
+  compiler: intel
+  mpi: mpich
+  model: omega
+- machine: pm-gpu
+  compiler: gnugpu
+  mpi: mpich
+  model: omega
+notes:
