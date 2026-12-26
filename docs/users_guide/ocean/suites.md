@@ -141,17 +141,19 @@ The tasks in this suite include:
 ocean/planar/baroclinic_channel/10km/threads
 ocean/planar/baroclinic_channel/10km/decomp
 ocean/planar/baroclinic_channel/10km/restart
+ocean/planar/ice_shelf_2d/5km/z-star/default/with_restart
+ocean/planar/ice_shelf_2d/5km/z-level/default/with_restart
 ocean/planar/inertial_gravity_wave/convergence_both
 ocean/planar/internal_wave/standard/default
 ocean/planar/internal_wave/vlr/default
-# ocean/planar/manufactured_solution/convergence_both
-ocean/single_column/cvmix
-ocean/single_column/ideal_age
+ocean/planar/manufactured_solution/convergence_both/default
+ocean/column/vmix_stable
 ocean/spherical/icos/cosine_bell/decomp
 ocean/spherical/icos/cosine_bell/restart
 
 ## viz
 ocean/planar/baroclinic_channel/10km/default
+ocean/planar/ice_shelf_2d/5km/z-star/default/with_viz
 ocean/spherical/icos/rotation_2d/with_viz
 ```
 
