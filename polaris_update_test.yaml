@@ -1,0 +1,94 @@
+schema_version: 1
+requester: xylar
+pull_request: 980
+pr_head: def238a1eca8f2ac147910e103ee3dc13bd54c31
+polaris_version: 1.4.0-alpha.1
+omega_commit: 4cba711cf4212e4772128641d8bf91d9bed666ea
+e3sm_commit: f4552203b85f148b0c1c9c5831c5d9b45b7622e2
+mali_commit: 5e80df1145350ba40bf7acea1218ede7e8046b55
+omega_merge:
+baseline:
+  polaris_commit: 7ccfbde812bed4edb8aa1dafa8ade20ffac66358
+  polaris_version: 1.3.0
+  omega_commit: eb7d8b4db054cfe32620cab5b7685ea08634612d
+  e3sm_commit: 7003688b5bd9d717f529a15269153fd15d64b955
+  mali_commit: 5e80df1145350ba40bf7acea1218ede7e8046b55
+baseline_is_main: true
+rows:
+- machine: aurora
+  compiler: intel
+  mpi: mpich
+  model: omega
+- machine: aurora
+  compiler: intelgpu
+  mpi: mpich
+  model: omega
+- machine: chrysalis
+  compiler: gnu
+  mpi: openmpi
+  model: mpas-ocean
+- machine: chrysalis
+  compiler: gnu
+  mpi: openmpi
+  model: mali
+- machine: chrysalis
+  compiler: intel
+  mpi: openmpi
+  model: omega
+- machine: chrysalis
+  compiler: gnu
+  mpi: openmpi
+  model: omega
+- machine: frontier
+  compiler: craygnu
+  mpi: mpich
+  model: mpas-ocean
+- machine: frontier
+  compiler: craycray
+  mpi: mpich
+  model: mpas-ocean
+- machine: frontier
+  compiler: craygnu
+  mpi: mpich
+  model: omega
+- machine: frontier
+  compiler: craygnu-mphipcc
+  mpi: mpich
+  model: omega
+- machine: frontier
+  compiler: craycray
+  mpi: mpich
+  model: omega
+- machine: frontier
+  compiler: craycray-mphipcc
+  mpi: mpich
+  model: omega
+- machine: pm-cpu
+  compiler: gnu
+  mpi: mpich
+  model: mpas-ocean
+- machine: pm-cpu
+  compiler: intel
+  mpi: mpich
+  model: mpas-ocean
+- machine: pm-cpu
+  compiler: gnu
+  mpi: mpich
+  model: mali
+- machine: pm-cpu
+  compiler: gnu
+  mpi: mpich
+  model: omega
+- machine: pm-cpu
+  compiler: intel
+  mpi: mpich
+  model: omega
+- machine: pm-gpu
+  compiler: gnugpu
+  mpi: mpich
+  model: mali
+- machine: pm-gpu
+  compiler: gnugpu
+  mpi: mpich
+  model: omega
+notes:
