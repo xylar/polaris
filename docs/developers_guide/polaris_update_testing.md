@@ -24,9 +24,11 @@ says the `mache` came from a branch (see
 [Testing an unreleased mache](updating_spack/testing/updating_mache.md#testing-an-unreleased-mache)).
 
 MALI rows need Spack environments with Albany ({ref}`dev-landice-albany`),
-which `deploy` deploys in the same checkout after the others.  MALI rows are
-set up with the Albany load script sourced, and their baseline uses the
-Albany load script of the checkout of `main`.
+which `deploy` deploys in the same checkout after the others.  On `pm-gpu`,
+a login node runs out of memory building Albany, so those are built in a
+batch job first, as `utils/polaris_update_testing/AGENTS.md` describes.
+MALI rows are set up with the Albany load script sourced, and their baseline
+uses the Albany load script of the checkout of `main`.
 
 To start, the requester asks an agent in a Polaris checkout on their
 computer something like:

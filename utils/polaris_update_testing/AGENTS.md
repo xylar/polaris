@@ -211,6 +211,25 @@ one `deploy` deploys pm-cpu and then pm-gpu.  When it finishes, it says
 whether each row has a load script that uses the new environments.  If
 one does not, tell the requester.
 
+### pm-gpu's environments with Albany
+
+A login node runs out of memory building Albany for pm-gpu's GPUs, so
+`deploy --run` does not build them there.  Until they are built, it
+prints the `./deploy.py` command for them instead.  With permission:
+
+1. Make a second checkout of the PR head on scratch, with
+   `git worktree add --detach`, so the job does not change the PR's
+   checkout while you work in it.
+2. Write a batch script for one GPU node (`-C gpu`, the `regular` queue,
+   the machine's GPU account, 5 hours) that exports `PIXI_HOME`,
+   `PIXI_CACHE_DIR` and `RATTLER_CACHE_DIR` under `$PSCRATCH`, since
+   compute nodes cannot lock files on CFS, then runs the printed command
+   in the second checkout, with its output in a log under `work_base`,
+   and ends with `echo DONE_EXIT=$?`.
+3. Submit it, and poll that job ID until the log has its marker.
+4. In the PR's checkout, run `deploy --run` again, without `--recreate`.
+   It finds Albany built, so `./deploy.py` only writes the load script.
+
 ## Testing a machine's rows
 
 Ask the requester up front for permission to submit, so that each row can

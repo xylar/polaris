@@ -232,6 +232,57 @@ def test_deploy_albany_after_others(tmp_path, monkeypatch):
     assert f'chrysalis with Albany, for MALI rows: {SHARED_PATH}' in text
 
 
+def test_deploy_albany_in_job(tmp_path, monkeypatch):
+    fixture, manifest, _ = make_tester(
+        tmp_path, monkeypatch, mali=True, row_names=MALI_ROWS
+    )
+    # as if Albany could not be built on Chrysalis's login nodes
+    monkeypatch.setattr(
+        polaris_update_deploy, 'ALBANY_JOB_MACHINES', frozenset({'chrysalis'})
+    )
+    ran = _mock_run(monkeypatch)
+    spack_path = tmp_path / 'spack'
+
+    plain, albany = _deploy(
+        fixture, manifest, 'chrysalis', spack_path=str(spack_path), run=True
+    )
+
+    # the environments without Albany are deployed, but not those with it
+    assert plain.ran
+    assert not albany.ran
+    assert albany.needs_job
+    assert len(ran) == 1
+    text = polaris_update_deploy.format_deployments(
+        [plain, albany], fixture.polaris_dir
+    )
+    assert 'Build it in a batch job' in text
+    assert shlex.join(albany.command) in text
+
+    # once a job has built them, deploy only writes the load scripts
+    view = (
+        spack_path
+        / 'var/spack/environments/spack_env_albany_gnu_openmpi/.spack-env/view'
+    )
+    view.mkdir(parents=True)
+    plain, albany = _deploy(
+        fixture, manifest, 'chrysalis', spack_path=str(spack_path), run=True
+    )
+    assert albany.ran
+    assert not albany.needs_job
+
+    # but recreating them needs a job again
+    plain, albany = _deploy(
+        fixture,
+        manifest,
+        'chrysalis',
+        spack_path=str(spack_path),
+        recreate=True,
+        run=True,
+    )
+    assert not albany.ran
+    assert albany.needs_job
+
+
 def test_deploy_albany_load_scripts(tmp_path, monkeypatch):
     fixture, manifest, _ = make_tester(
         tmp_path, monkeypatch, mali=True, row_names=MALI_ROWS

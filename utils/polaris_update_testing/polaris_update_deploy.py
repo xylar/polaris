@@ -45,6 +45,11 @@ ALBANY_ENV_PREFIX = 'spack_env_albany'
 #: Albany supports on each machine
 ALBANY_SUPPORTED = 'deploy/albany_supported.txt'
 
+#: the machines whose environments with Albany cannot be built on a login
+#: node, which runs out of memory building Albany for GPUs, so they are
+#: built in a batch job, as AGENTS.md describes
+ALBANY_JOB_MACHINES = frozenset({'pm-gpu'})
+
 
 class DeployError(Exception):
     """The environments could not be deployed, or are not as expected"""
@@ -76,6 +81,10 @@ class Deployment:
     ran : bool
         Whether the command was run
 
+    needs_job : bool
+        Whether the command was not run because the environments must first
+        be built in a batch job
+
     missing : list of str
         The rows with no load script that uses the environments
     """
@@ -86,6 +95,7 @@ class Deployment:
     log: str
     albany: bool = False
     ran: bool = False
+    needs_job: bool = False
     missing: List[str] = field(default_factory=list)
 
 
@@ -105,7 +115,8 @@ def run_deploy(
     Deploy, or show how to deploy, the Spack environments for a machine's
     rows, and check the load scripts.  The environments with Albany, for
     the PR's MALI rows, are deployed after the others, in the same
-    checkout.
+    checkout, except on a machine in ``ALBANY_JOB_MACHINES`` until a batch
+    job has built them.
 
     Parameters
     ----------
@@ -219,7 +230,9 @@ def run_deploy(
         )
 
     for deployment in deployments:
-        if run:
+        if run and _needs_job(deployment, rows, recreate):
+            deployment.needs_job = True
+        elif run:
             _deploy(deployment, polaris_dir)
         deployment.missing = check_load_scripts(
             polaris_dir,
@@ -525,6 +538,15 @@ def format_deployments(deployments: List[Deployment], polaris_dir: str) -> str:
             lines.append(f'{deployment.machine}: {deployment.spack_path}')
         if deployment.ran:
             lines.append(f'  Deployed.  Log: {deployment.log}')
+        elif deployment.needs_job:
+            lines.append(
+                f'  Not deployed: a login node runs out of memory building '
+                f'Albany for {deployment.machine}.  Build it in a batch job '
+                f'as AGENTS.md describes, with:\n'
+                f'    {command}\n'
+                f'  and then run deploy again with --run, without '
+                f'--recreate, to write the load scripts.'
+            )
         else:
             lines.append(
                 f"  Not deployed.  With the requester's permission, run "
@@ -539,6 +561,36 @@ def format_deployments(deployments: List[Deployment], polaris_dir: str) -> str:
         else:
             lines.append('  Every row has a load script that uses them.')
     return '\n'.join(lines)
+
+
+def _needs_job(deployment, rows, recreate):
+    """
+    Whether a deployment with Albany must first be built in a batch job:
+    on a machine in ``ALBANY_JOB_MACHINES``, if it is to be recreated or an
+    environment with Albany has no view yet, which Spack makes once the
+    environment is built
+    """
+    if not deployment.albany or deployment.machine not in ALBANY_JOB_MACHINES:
+        return False
+    if recreate:
+        return True
+    environments = os.path.join(
+        deployment.spack_path, 'var', 'spack', 'environments'
+    )
+    for compiler, mpi in dict.fromkeys(
+        (row.compiler, row.mpi)
+        for row in rows
+        if row.machine == deployment.machine and row.model == ALBANY_MODEL
+    ):
+        view = os.path.join(
+            environments,
+            f'{ALBANY_ENV_PREFIX}_{compiler}_{mpi}',
+            '.spack-env',
+            'view',
+        )
+        if not os.path.isdir(view):
+            return True
+    return False
 
 
 def _deploy(deployment: Deployment, polaris_dir: str) -> None:
